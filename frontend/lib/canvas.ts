@@ -1,0 +1,129 @@
+/** Geometri kanvas presisi — sumber tunggal untuk stage, inspector, dan ekspor.
+ *
+ * Virtual stage tetap 1024x768 supaya koordinat piksel yang disimpan di DB
+ * (pos_x_px, pos_y_px) konsisten di semua ukuran layar. Stage di-scale secara
+ * visual oleh CSS/Konva, bukan dengan mengubah koordinat.
+ */
+
+export const STAGE_W = 1024;
+export const STAGE_H = 768;
+/** Lebar area kerja efektif untuk merepresentasikan booth_width_cm. */
+export const EFFECTIVE_BOOTH_W = 860;
+/** Jarak tepi kiri-kanan stage ke area kerja. */
+export const BOOTH_MARGIN_X = (STAGE_W - EFFECTIVE_BOOTH_W) / 2;
+export const MIN_ASSET_PX = 24;
+export const MAJOR_GRID_CM = 100;
+export const MINOR_GRID_CM = 10;
+
+export type BoothDims = {
+  booth_width_cm: number;
+  booth_length_cm: number;
+  booth_height_cm: number;
+  booth_type: string;
+};
+
+export type PlacementLike = {
+  id: string;
+  asset_id: string;
+  pos_x_px: number;
+  pos_y_px: number;
+  width_px: number;
+  height_px: number;
+  scale_ratio: number;
+  rotation_deg: number;
+  z_index: number;
+  flip_x: boolean;
+  is_locked: boolean;
+};
+
+export type AssetDims = {
+  dim_length_cm: number;
+  dim_width_cm: number;
+  dim_height_cm: number;
+};
+
+/** px per cm berdasarkan lebar booth (spec: 860 / booth_width_cm). */
+export function pxPerCm(booth: BoothDims): number {
+  const w = booth.booth_width_cm > 0 ? booth.booth_width_cm : 300;
+  return EFFECTIVE_BOOTH_W / w;
+}
+
+/** Kotak area booth di dalam stage (sudah termasuk offset tengah). */
+export function boothRect(booth: BoothDims) {
+  const scale = pxPerCm(booth);
+  const width = EFFECTIVE_BOOTH_W;
+  const height = Math.min(STAGE_H - 40, booth.booth_length_cm * scale);
+  return {
+    x: BOOTH_MARGIN_X,
+    y: (STAGE_H - height) / 2,
+    width,
+    height,
+  };
+}
+
+/** Ukuran awal aset saat ditempatkan: skala nyata, minimum 24 px. */
+export function initialSize(asset: AssetDims, booth: BoothDims, imgAspect?: number) {
+  const scale = pxPerCm(booth);
+  const width = Math.max(MIN_ASSET_PX, asset.dim_length_cm * scale);
+  let height = Math.max(MIN_ASSET_PX, asset.dim_height_cm * scale);
+  if (imgAspect && imgAspect > 0) {
+    // Jaga proporsi visual gambar bila aset tidak punya tinggi fisik masuk akal.
+    height = Math.max(MIN_ASSET_PX, width / imgAspect);
+  }
+  return { width, height };
+}
+
+export function pxToCm(px: number, booth: BoothDims): number {
+  return px / pxPerCm(booth);
+}
+
+export function cmToPx(cm: number, booth: BoothDims): number {
+  return cm * pxPerCm(booth);
+}
+
+export function clamp(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+/** Urutan layer: z_index menaik (yang paling atas digambar terakhir). */
+export function sortByZ<T extends { z_index: number }>(items: T[]): T[] {
+  return [...items].sort((a, b) => a.z_index - b.z_index);
+}
+
+export function nextTopZ(placements: { z_index: number }[]): number {
+  return placements.reduce((max, p) => Math.max(max, p.z_index), 0) + 1;
+}
+
+/** Normalisasi z_index menjadi 1..n agar tidak menumpuk nilai ekstrem. */
+export function renormalizeZ<T extends { z_index: number }>(items: T[]): T[] {
+  return sortByZ(items).map((item, index) => ({ ...item, z_index: index + 1 }));
+}
+
+export const LIGHTING_PRESETS = [
+  { value: "expo_bright", label: "Expo Bright" },
+  { value: "warm_gallery", label: "Warm Gallery" },
+  { value: "dramatic_spot", label: "Dramatic Spot" },
+  { value: "cool_tech", label: "Cool Tech" },
+  { value: "natural_day", label: "Natural Day" },
+] as const;
+
+/** Warna ambient per preset — dipakai BackgroundLayer kanvas. */
+export const LIGHTING_BG: Record<string, { floor: string; wall: string; glow: string }> = {
+  expo_bright: { floor: "#1b2532", wall: "#243040", glow: "#38bdf8" },
+  warm_gallery: { floor: "#2a2119", wall: "#372a20", glow: "#f59e0b" },
+  dramatic_spot: { floor: "#0f1115", wall: "#171a21", glow: "#a78bfa" },
+  cool_tech: { floor: "#101c22", wall: "#14262e", glow: "#22d3ee" },
+  natural_day: { floor: "#1f2328", wall: "#2b3138", glow: "#e2e8f0" },
+};
+
+/** Sisi yang terbuka (tidak berdinding) per tipe bukaan — dipakai BackgroundLayer. */
+export const OPEN_SIDES: Record<string, Array<"top" | "bottom" | "left" | "right">> = {
+  inline: ["bottom"],
+  corner: ["bottom", "right"],
+  peninsula: ["bottom", "left", "right"],
+  island: ["top", "bottom", "left", "right"],
+};
+
+export function openSidesOf(boothType: string): Array<"top" | "bottom" | "left" | "right"> {
+  return OPEN_SIDES[boothType] ?? OPEN_SIDES.inline;
+}

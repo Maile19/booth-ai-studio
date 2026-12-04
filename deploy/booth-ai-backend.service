@@ -1,0 +1,13 @@
+[Unit]
+Description=Booth AI Backend Service
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/workspace/booth-ai-studio/backend
+ExecStart=/home/ubuntu/workspace/booth-ai-studio/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 2
+MemoryMax=512M
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Booth AI Frontend Service
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/workspace/booth-ai-studio/frontend
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/npm run start
+MemoryMax=768M
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

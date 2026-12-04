@@ -1,0 +1,52 @@
+# ============================================================
+# Booth AI Studio — .gitignore
+# ============================================================
+
+# --- Environment / secrets ---
+.env
+.env.*
+!.env.example
+
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Node / Next.js build output ---
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+coverage/
+
+# --- Databases / logs / runtime state ---
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite*
+*.log
+
+# --- Large model / binary artifacts ---
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.onnx
+*.h5
+
+# --- Runtime media (uploads, renders, generated references) ---
+backend/_storage/
+
+# --- OS / editor noise ---
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
