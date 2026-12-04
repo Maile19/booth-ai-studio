@@ -67,6 +67,15 @@ class Settings(BaseSettings):
         # Jika ada scheme, wajib http/https
         if parsed.scheme and parsed.scheme not in {"http", "https"}:
             raise ValueError(f"URL API eksternal tidak valid: {value!r} (scheme harus http/https)")
+    
+        # Perbaikan: Izinkan slug Replicate (contoh: owner/model:version)
+        # Replicate slug format: ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+(:[a-f0-9]+)?$
+        if not parsed.scheme and not parsed.netloc:
+            import re
+            slug_pattern = r"^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+(:[a-f0-9]+)?$"
+            if not re.match(slug_pattern, value):
+                raise ValueError(f"Format API slug Replicate tidak valid: {value!r}")
+            
         return value
 
 
