@@ -5,10 +5,32 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
-from app.db.models import CanvasPlacement, CuratedReference, Project, User, UserAsset, RabPricingConfig, RenderJob
-from app.services.pdf_exporter import generate_project_pdf
+from sqlalchemy.orm import selectinload
+
+from app.db.models import (
+    CanvasPlacement,
+    CuratedReference,
+    Project,
+    RabPricingConfig,
+    RenderJob,
+    User,
+    UserAsset,
+)
+from app.services.pdf_exporter import (
+    PlacementRow,
+    ProjectPdfData,
+    build_project_pdf,
+    compute_rab,
+    resolve_preview_path,
+)
 from app.db.session import get_db
-from app.schemas.project import ApplyReferencePayload, ProjectCreate, ProjectDetail, ProjectRead
+from app.schemas.project import (
+    ApplyReferencePayload,
+    ProjectCreate,
+    ProjectDetail,
+    ProjectRead,
+    ProjectUpdate,
+)
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -156,24 +178,18 @@ async def get_ar_preview(project_id: str, db: AsyncSession = Depends(get_db), us
 @router.patch("/{project_id}", response_model=ProjectDetail)
 async def update_project(
     project_id: str,
-    payload: ProjectCreate,
+    payload: ProjectUpdate,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> ProjectDetail:
     project = await db.get(Project, project_id)
     if not project or project.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project tidak ditemukan")
-    
-    project.title = payload.title
-    project.booth_width_cm = payload.booth_width_cm
-    project.booth_length_cm = payload.booth_length_cm
-    project.booth_height_cm = payload.booth_height_cm
-    project.booth_type = payload.booth_type
-    project.lighting_preset = payload.lighting_preset
-    project.light_intensity = payload.light_intensity
-    project.light_warmth = payload.light_warmth
-    project.light_ambience = payload.light_ambience
-    
+
+    data = payload.model_dump(exclude_unset=True)
+    for field, value in data.items():
+        setattr(project, field, value)
+
     await db.commit()
     await db.refresh(project)
     
@@ -192,11 +208,59 @@ async def export_pdf(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = await db.get(Project, project_id)
+    from sqlalchemy import select as _select
+
+    project = await db.get(
+        Project,
+        project_id,
+        options=[selectinload(Project.placements).selectinload(CanvasPlacement.asset)],
+    )
     if not project or project.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project tidak ditemukan")
-    
-    pdf_buffer = generate_project_pdf(project)
+
+    latest_render = await db.scalar(
+        _select(RenderJob)
+        .where(RenderJob.project_id == project.id)
+        .order_by(RenderJob.created_at.desc())
+        .limit(1)
+    )
+
+    pricing_rows = (await db.execute(_select(RabPricingConfig))).scalars().all()
+    pricing = {row.item_key: row.price_per_unit for row in pricing_rows}
+
+    placement_rows: list[PlacementRow] = []
+    for placement in project.placements:
+        asset = placement.asset
+        placement_rows.append(
+            PlacementRow(
+                placement_id=placement.id,
+                asset_id=placement.asset_id,
+                asset_name=asset.name if asset else "—",
+                asset_category=asset.category if asset else "—",
+                asset_image_url=asset.nobg_png_url or (asset.original_url if asset else None),
+                pos_x_px=placement.pos_x_px,
+                pos_y_px=placement.pos_y_px,
+                width_px=placement.width_px,
+                height_px=placement.height_px,
+                z_index=placement.z_index,
+                estimated_unit_price=asset.estimated_unit_price if asset else 0,
+            )
+        )
+
+    rab_lines, rab_total = compute_rab(project, placement_rows, pricing)
+    reference_url = None
+    if project.reference_id:
+        reference = await db.get(CuratedReference, project.reference_id)
+        reference_url = reference.image_url if reference else None
+
+    data = ProjectPdfData(
+        project=project,
+        placements=placement_rows,
+        rab_lines=rab_lines,
+        rab_total=rab_total,
+        preview_image_path=resolve_preview_path(latest_render, reference_url),
+    )
+    pdf_buffer = build_project_pdf(data)
     return Response(
         content=pdf_buffer.getvalue(),
         media_type="application/pdf",

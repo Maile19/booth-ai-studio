@@ -58,6 +58,22 @@ class ProjectRead(BaseModel):
     updated_at: datetime
 
 
+class ProjectUpdate(BaseModel):
+    """Update parsial proyek. Semua field opsional; hanya field yang dikirim yang diubah."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    booth_width_cm: int | None = Field(default=None, ge=50, le=3000)
+    booth_length_cm: int | None = Field(default=None, ge=50, le=3000)
+    booth_height_cm: int | None = Field(default=None, ge=100, le=800)
+    booth_type: BoothType | None = None
+    reference_id: str | None = Field(default=None, max_length=36)
+    lighting_preset: str | None = Field(default=None, max_length=50)
+    light_intensity: float | None = Field(default=None, ge=0.0, le=2.0)
+    light_warmth: float | None = Field(default=None, ge=0.0, le=1.0)
+    light_ambience: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
 class ApplyReferencePayload(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reference_id: str = Field(min_length=1, max_length=36)

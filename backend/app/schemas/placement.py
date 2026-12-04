@@ -75,9 +75,20 @@ class CanvasStatePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     canvas_json_state: str | None = Field(None, max_length=MAX_STATE_CHARS)
-    lighting_preset: Literal["expo_bright", "warm_gallery", "dramatic_spot", "cool_tech", "natural_day"] = (
-        "expo_bright"
-    )
+    lighting_preset: Literal[
+        "expo_daylight",
+        "warm_boutique",
+        "dramatic_spotlight",
+        "neon_futuristic",
+        "expo_bright",
+        "warm_gallery",
+        "dramatic_spot",
+        "cool_tech",
+        "natural_day",
+    ] = "expo_bright"
+    light_intensity: float = Field(default=1.0, ge=0.0, le=2.0)
+    light_warmth: float = Field(default=0.5, ge=0.0, le=1.0)
+    light_ambience: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
 class CanvasStateRead(BaseModel):
@@ -85,4 +96,7 @@ class CanvasStateRead(BaseModel):
 
     canvas_json_state: str | None
     lighting_preset: str
+    light_intensity: float
+    light_warmth: float
+    light_ambience: float
     updated_at: datetime

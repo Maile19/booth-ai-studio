@@ -28,6 +28,10 @@ PRESET_PROMPTS = {
     "warm_gallery": "warm ambient spotlights, 3200K tungsten museum lighting, cozy timber texture accents, soft golden shadows, interior design showcase",
     "tech_neon": "futuristic cybernetic neon blue and magenta ambient edge lighting, dark slate background, matte metallic surfaces, ray-traced reflections",
     "daylight_atrium": "natural sunlight streaming through glass ceiling, soft atmospheric volumetric rays, bright spacious exhibition hall, realistic shadow falloff",
+    "expo_daylight": "clean expo daylight, 5000K neutral daylight, bright booth interior, soft reflections, crisp architectural photography",
+    "warm_boutique": "warm boutique lighting, 2700K soft ambient, wood and fabric textures, golden cozy glow, intimate exhibition mood",
+    "dramatic_spotlight": "dramatic spotlighting, high contrast, dark backdrop with focused beam, moody theatrical booth lighting",
+    "neon_futuristic": "neon futuristic lighting, cyan and magenta LED accents, glowing edges, futuristic tech booth, cinematic night atmosphere",
 }
 
 
@@ -43,6 +47,10 @@ class DesignContext:
     reference_image_url: str | None = None
     asset_count: int = 0
     placement_count: int = 0
+    lighting_preset: str | None = None
+    light_intensity: float | None = None
+    light_warmth: float | None = None
+    light_ambience: float | None = None
 
     def brief(self) -> str:
         parts: list[str] = []
@@ -53,6 +61,12 @@ class DesignContext:
         if self.reference_caption:
             tags = f" (tag: {', '.join(self.reference_tags)})" if self.reference_tags else ""
             parts.append(f"referensi kurasi: {self.reference_caption}{tags}")
+        if self.lighting_preset:
+            parts.append(
+                f"preset pencahayaan aktif: {self.lighting_preset} "
+                f"(intensity {self.light_intensity:.2f}, warmth {self.light_warmth:.2f}, "
+                f"ambience {self.light_ambience:.2f})"
+            )
         if self.asset_count or self.placement_count:
             parts.append(
                 f"konteks kanvas: {self.placement_count} pemasangan dari {self.asset_count} aset"
@@ -111,6 +125,10 @@ async def build_design_context(db, project_id: str) -> DesignContext | None:
         reference_image_url=reference.image_url if reference else None,
         asset_count=int(asset_count or 0),
         placement_count=int(placement_count or 0),
+        lighting_preset=project.lighting_preset,
+        light_intensity=project.light_intensity,
+        light_warmth=project.light_warmth,
+        light_ambience=project.light_ambience,
     )
 
 
@@ -133,10 +151,11 @@ class MockPromptEnhancer(PromptEnhancer):
     async def enhance(
         self,
         prompt_raw: str,
-        lighting_preset: str = "expo_bright",
+        lighting_preset: str | None = "expo_bright",
         context: DesignContext | None = None,
     ) -> EnhanceResult:
-        preset_detail = PRESET_PROMPTS.get(lighting_preset, PRESET_PROMPTS["expo_bright"])
+        effective_preset = lighting_preset or (context.lighting_preset if context else None) or "expo_bright"
+        preset_detail = PRESET_PROMPTS.get(effective_preset, PRESET_PROMPTS["expo_bright"])
         brief = context.brief() if context else ""
         brief_clause = f" design brief: {brief};" if brief else ""
 

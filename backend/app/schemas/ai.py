@@ -12,7 +12,7 @@ class PromptEnhanceRequest(BaseModel):
 
     project_id: str | None = Field(default=None, max_length=36)
     prompt_raw: str = Field(min_length=1, max_length=1000, description="Prompt mentah pengguna")
-    lighting_preset: str = Field(default="expo_bright", max_length=50)
+    lighting_preset: str | None = Field(default=None, max_length=50, description="Bila kosong, pakai preset aktif dari proyek")
     lora_id: str | None = Field(default=None, max_length=36)
 
 

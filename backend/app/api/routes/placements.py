@@ -168,12 +168,18 @@ async def put_canvas_state(
     project = await _owned_project(db, project_id, user)
     project.canvas_json_state = payload.canvas_json_state
     project.lighting_preset = payload.lighting_preset
+    project.light_intensity = payload.light_intensity
+    project.light_warmth = payload.light_warmth
+    project.light_ambience = payload.light_ambience
     await _touch(db, project)
     await db.commit()
     await db.refresh(project)
     return CanvasStateRead(
         canvas_json_state=project.canvas_json_state,
         lighting_preset=project.lighting_preset,
+        light_intensity=project.light_intensity,
+        light_warmth=project.light_warmth,
+        light_ambience=project.light_ambience,
         updated_at=project.updated_at,
     )
 
@@ -188,5 +194,8 @@ async def get_canvas_state(
     return CanvasStateRead(
         canvas_json_state=project.canvas_json_state,
         lighting_preset=project.lighting_preset,
+        light_intensity=project.light_intensity,
+        light_warmth=project.light_warmth,
+        light_ambience=project.light_ambience,
         updated_at=project.updated_at,
     )
