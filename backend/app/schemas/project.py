@@ -24,6 +24,9 @@ class ProjectCreate(BaseModel):
     booth_type: BoothType = "inline"
     reference_id: str | None = Field(default=None, max_length=36)
     lighting_preset: str = Field(default="expo_bright", max_length=50)
+    light_intensity: float = Field(default=1.0, ge=0.0, le=2.0)
+    light_warmth: float = Field(default=0.5, ge=0.0, le=1.0)
+    light_ambience: float = Field(default=0.5, ge=0.0, le=1.0)
     preset: Literal["3x3", "3x6", "6x6", "custom"] | None = Field(
         default=None, description="Bila diisi selain 'custom', dimensi mengikuti preset"
     )
@@ -47,6 +50,9 @@ class ProjectRead(BaseModel):
     booth_type: BoothType
     reference_id: str | None
     lighting_preset: str
+    light_intensity: float
+    light_warmth: float
+    light_ambience: float
     estimated_budget: int
     created_at: datetime
     updated_at: datetime

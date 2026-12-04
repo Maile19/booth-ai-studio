@@ -60,6 +60,9 @@ class Project(Base):
     lighting_preset: Mapped[str] = mapped_column(
         String(50), nullable=False, default="expo_bright", server_default="expo_bright"
     )
+    light_intensity: Mapped[float] = mapped_column(Float, nullable=False, default=1.0, server_default="1.0")
+    light_warmth: Mapped[float] = mapped_column(Float, nullable=False, default=0.5, server_default="0.5")
+    light_ambience: Mapped[float] = mapped_column(Float, nullable=False, default=0.5, server_default="0.5")
     canvas_json_state: Mapped[str | None] = mapped_column(Text, nullable=True)
     estimated_budget: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())

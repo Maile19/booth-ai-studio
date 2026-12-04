@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.db.models import CanvasPlacement, CuratedReference, Project, User, UserAsset, RabPricingConfig, RenderJob
+from app.services.pdf_exporter import generate_project_pdf
 from app.db.session import get_db
 from app.schemas.project import ApplyReferencePayload, ProjectCreate, ProjectDetail, ProjectRead
 
@@ -26,6 +27,9 @@ async def create_project(
         booth_type=payload.booth_type,
         reference_id=payload.reference_id,
         lighting_preset=payload.lighting_preset,
+        light_intensity=payload.light_intensity,
+        light_warmth=payload.light_warmth,
+        light_ambience=payload.light_ambience,
     )
     db.add(project)
     await db.commit()
@@ -147,3 +151,56 @@ async def get_ar_preview(project_id: str, db: AsyncSession = Depends(get_db), us
         "texture_url": texture_url
     }
 
+
+from fastapi import APIRouter, Depends, HTTPException, status, Response
+from app.services.pdf_exporter import generate_project_pdf
+...
+@router.patch("/{project_id}", response_model=ProjectDetail)
+async def update_project(
+    project_id: str,
+    payload: ProjectCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ProjectDetail:
+    project = await db.get(Project, project_id)
+    if not project or project.user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project tidak ditemukan")
+    
+    project.title = payload.title
+    project.booth_width_cm = payload.booth_width_cm
+    project.booth_length_cm = payload.booth_length_cm
+    project.booth_height_cm = payload.booth_height_cm
+    project.booth_type = payload.booth_type
+    project.lighting_preset = payload.lighting_preset
+    project.light_intensity = payload.light_intensity
+    project.light_warmth = payload.light_warmth
+    project.light_ambience = payload.light_ambience
+    
+    await db.commit()
+    await db.refresh(project)
+    
+    asset_count = await db.scalar(select(func.count(UserAsset.id)).where(UserAsset.user_id == user.id))
+    placement_count = await db.scalar(select(func.count(CanvasPlacement.id)).where(CanvasPlacement.project_id == project.id))
+    return ProjectDetail(
+        **ProjectRead.model_validate(project).model_dump(),
+        asset_count=int(asset_count or 0),
+        placement_count=int(placement_count or 0),
+        reference_image_url=None,
+    )
+
+@router.get("/{project_id}/export-pdf")
+async def export_pdf(
+    project_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = await db.get(Project, project_id)
+    if not project or project.user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project tidak ditemukan")
+    
+    pdf_buffer = generate_project_pdf(project)
+    return Response(
+        content=pdf_buffer.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="booth-layout-{project.id}.pdf"'}
+    )
