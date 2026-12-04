@@ -59,13 +59,14 @@ class Settings(BaseSettings):
     @field_validator("bg_removal_api_url", "gpu_render_api_url", "lora_training_api_url")
     @classmethod
     def _validate_external_url(cls, value: str | None) -> str | None:
-        """URL API eksternal harus http(s) lengkap; nilai salah ketik ditolak saat boot,
-        bukan saat user sedang upload (dulu berujung HTTP 500 + file orphan)."""
+        """URL API eksternal divalidasi formatnya jika berupa URL (memiliki scheme).
+        Jika tidak memiliki scheme (contoh: model ID), diizinkan untuk skenario integrasi SDK."""
         if not value:
             return None
         parsed = urlparse(value)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError(f"URL API eksternal tidak valid: {value!r} (harus http/https lengkap)")
+        # Jika ada scheme, wajib http/https
+        if parsed.scheme and parsed.scheme not in {"http", "https"}:
+            raise ValueError(f"URL API eksternal tidak valid: {value!r} (scheme harus http/https)")
         return value
 
 
