@@ -1,12 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
-from app.db.session import get_db
+from app.db.session import get_db, AsyncSessionLocal
 from app.api.routes.auth import get_current_admin
 from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
-from app.db.models import CuratedReference, AiModelLora, RabPricingConfig, User, Project, RenderJob
+from app.db.models import CuratedReference, AiModelLora, RabPricingConfig, User, Project, RenderJob, LoraTrainingJob
 from app.schemas.reference import ReferenceCreate, Reference
 from app.schemas.lora import LoRATrainCreate, LoRA
 from app.schemas.rab import RabConfigUpdate, RabConfig
+from app.services.system_monitor import get_system_metrics
 from typing import List, Optional
 import hashlib
 from PIL import Image
@@ -14,7 +16,6 @@ import io
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(get_current_admin)])
 
-# References
 @router.get("/references", response_model=List[Reference])
 async def get_references(db: Session = Depends(get_db), category: Optional[str] = None, status: Optional[str] = None):
     query = select(CuratedReference)
@@ -119,12 +120,79 @@ async def update_rab(data: RabConfigUpdate, db: Session = Depends(get_db)):
     db.commit()
     return {"ok": True}
 
-# Metrics
-@router.get("/metrics")
-async def get_metrics(db: Session = Depends(get_db)):
+@router.get("/system-monitor")
+async def get_system_monitor(db: AsyncSession = Depends(get_db)):
+    metrics = get_system_metrics()
+    
+    users_result = await db.scalar(select(func.count(User.id)))
+    projects_result = await db.scalar(select(func.count(Project.id)))
+    render_jobs_result = await db.scalar(select(func.count(RenderJob.id)))
+    lora_jobs_result = await db.scalar(select(func.count(LoraTrainingJob.id)))
+    
     return {
-        "users": await db.scalar(select(func.count(User.id))),
-        "projects": await db.scalar(select(func.count(Project.id))),
-        "loras": await db.scalar(select(func.count(AiModelLora.id))),
-        "status": "mock"
+        "system": metrics,
+        "database": {
+            "users": users_result if users_result is not None else 0,
+            "projects": projects_result if projects_result is not None else 0,
+            "render_jobs": render_jobs_result if render_jobs_result is not None else 0,
+            "lora_jobs": lora_jobs_result if lora_jobs_result is not None else 0
+        },
+        "integrations": {
+            "replicate_render": "configured",
+            "bg_removal": "configured",
+            "lora_training": "mock",
+            "storage": "local"
+        }
     }
+
+@router.get("/lora-jobs", response_model=List[dict])
+async def get_lora_jobs(db: AsyncSession = Depends(get_db)):
+    result = await db.scalars(select(LoraTrainingJob).order_by(LoraTrainingJob.created_at.desc()))
+    jobs = result.all()
+    return [
+        {
+            "id": j.id,
+            "lora_id": j.lora_id,
+            "name": j.name,
+            "status": j.status,
+            "provider": j.provider,
+            "fallback_reason": j.fallback_reason,
+            "artifact_url": j.artifact_url,
+            "created_at": j.created_at.isoformat()
+        }
+        for j in jobs
+    ]
+
+@router.post("/lora-jobs")
+async def create_lora_job(data: dict, db: AsyncSession = Depends(get_db)):
+    job = LoraTrainingJob(
+        name=data["name"],
+        trigger_word=data["trigger_word"],
+        dataset_url=data.get("dataset_url"),
+        status="queued"
+    )
+    db.add(job)
+    await db.commit()
+    return {"id": job.id, "status": "queued"}
+
+@router.patch("/lora-jobs/{job_id}/activate")
+async def activate_lora_job(job_id: str, db: AsyncSession = Depends(get_db)):
+    job = await db.scalar(select(LoraTrainingJob).where(LoraTrainingJob.id == job_id))
+    if not job or job.status != "succeeded":
+        raise HTTPException(status_code=400, detail="Job not found or not succeeded")
+    
+    lora = AiModelLora(
+        name=job.name,
+        category_slug="custom",
+        trigger_word=job.trigger_word,
+        weights_url=job.artifact_url,
+        is_active=True
+    )
+    db.add(lora)
+    await db.commit()
+    return {"ok": True}
+
+
+# System Monitor
+# (Redundant declaration removed)
+

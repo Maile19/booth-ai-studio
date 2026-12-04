@@ -9,8 +9,8 @@
 #### Tahap 5: Dashboard Admin & AI Trainer Studio
 - [x] Bangun halaman `/admin` (proteksi 403, `GET /api/admin/references`).
 - [x] Kurasi Referensi & Konfigurasi RAB (GET/PUT `api/admin/rab-config`).
-- [ ] Tab LoRA Trainer Studio (belum diimplementasi).
-- [ ] Tab System Monitor (belum diimplementasi).
+- [x] Tab LoRA Trainer Studio (File: `backend/app/api/routes/admin.py`, `frontend/app/admin/page.tsx`).
+- [x] Tab System Monitor (File: `backend/app/services/system_monitor.py`, `backend/app/api/routes/admin.py`).
 
 #### Tahap 6: Fitur Pro (Live Lighting Preview, Instant RAB, Export PDF & WebAR 1:1)
 - [ ] Live Lighting & Ambience Preview.

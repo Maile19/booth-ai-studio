@@ -115,8 +115,13 @@ def client():
 
 @pytest.fixture
 def auth_headers() -> dict[str, str]:
-    """Auth saat ini bersifat demo (ambil user role=user pertama)."""
+    """Auth untuk user biasa."""
     return {"Authorization": "Bearer user@booth.ai"}
+
+@pytest.fixture
+def admin_headers() -> dict[str, str]:
+    """Auth untuk admin."""
+    return {"Authorization": "Bearer admin@booth.ai"}
 
 
 @pytest.fixture(scope="session")

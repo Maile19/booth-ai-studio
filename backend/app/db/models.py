@@ -165,6 +165,27 @@ class AiModelLora(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
 
+    training_jobs: Mapped[list[LoraTrainingJob]] = relationship(back_populates="lora_model", cascade="all, delete-orphan")
+
+
+class LoraTrainingJob(Base):
+    __tablename__ = "lora_training_jobs"
+    __table_args__ = (Index("ix_lora_training_jobs_status", "status"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    lora_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("ai_models_lora.id"), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    trigger_word: Mapped[str] = mapped_column(String(120), nullable=False)
+    dataset_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", server_default="queued")
+    provider: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
+    fallback_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    artifact_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+
+    lora_model: Mapped[AiModelLora | None] = relationship(back_populates="training_jobs")
+
+
 
 class RenderJob(Base):
     __tablename__ = "render_jobs"
