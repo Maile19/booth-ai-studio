@@ -3,9 +3,16 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { apiSend, type Asset, type Placement, type ProjectDetail } from "@/lib/api";
 import {
-  LIGHTING_PRESETS,
+  apiSend,
+  exportProjectPdf,
+  updateProjectLighting,
+  type Asset,
+  type LightingPreset,
+  type Placement,
+  type ProjectDetail,
+} from "@/lib/api";
+import {
   MINOR_GRID_CM,
   STAGE_H,
   STAGE_W,
@@ -21,6 +28,7 @@ import { AIRenderStudioPanel } from "../AIRenderStudioPanel";
 import { ReferenceSelectorModal } from "@/components/ReferenceSelectorModal";
 import { dataUrlToBlob, downloadDataUrl, type ExportMaps } from "@/lib/canvas-export";
 import type { AssetInfo, StageHandle } from "@/components/canvas/KonvaStage";
+import { LightingPanel } from "@/components/canvas/LightingPanel";
 
 const KonvaStage = dynamic(() => import("@/components/canvas/KonvaStage"), {
   ssr: false,
@@ -50,6 +58,47 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
   const [snapToGrid, setSnapToGrid] = useState(false);
   const [nudgeStep, setNudgeStep] = useState<(typeof NUDGE_STEPS)[number]>(1);
   const [preset, setPreset] = useState(project.lighting_preset);
+  const [lightIntensity, setLightIntensity] = useState(project.light_intensity ?? 1.0);
+  const [lightWarmth, setLightWarmth] = useState(project.light_warmth ?? 0.5);
+  const [lightAmbience, setLightAmbience] = useState(project.light_ambience ?? 0.5);
+  const [lightingStatus, setLightingStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const lightingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const saveLighting = useCallback(
+    (presetValue: string, intensity: number, warmth: number, ambience: number) => {
+      setLightingStatus("saving");
+      void updateProjectLighting(project.id, {
+        lighting_preset: presetValue as LightingPreset,
+        light_intensity: intensity,
+        light_warmth: warmth,
+        light_ambience: ambience,
+      })
+        .then(() => setLightingStatus("saved"))
+        .catch(() => setLightingStatus("error"));
+    },
+    [project.id],
+  );
+
+  const scheduleLightingSave = useCallback(
+    (presetValue: string, intensity: number, warmth: number, ambience: number) => {
+      setLightingStatus("saving");
+      if (lightingTimer.current) clearTimeout(lightingTimer.current);
+      lightingTimer.current = setTimeout(() => {
+        saveLighting(presetValue, intensity, warmth, ambience);
+      }, 400);
+    },
+    [saveLighting],
+  );
+
+  const pickLighting = useCallback(
+    (value: string) => {
+      setPreset(value);
+      presetRef.current = value;
+      if (lightingTimer.current) clearTimeout(lightingTimer.current);
+      saveLighting(value, lightIntensity, lightWarmth, lightAmbience);
+    },
+    [lightAmbience, lightIntensity, lightWarmth, saveLighting],
+  );
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
   const [maps, setMaps] = useState<ExportMaps | null>(null);
@@ -74,10 +123,6 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
   useEffect(() => {
     placementsRef.current = placements;
   }, [placements]);
-
-  useEffect(() => {
-    presetRef.current = preset;
-  }, [preset]);
 
   /* ---- integrasi galeri: /references dapat membuka modal di canvas ini ---- */
   useEffect(() => {
@@ -154,12 +199,36 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
       await apiSend("PUT", `/projects/${project.id}/canvas-state`, {
         canvas_json_state: JSON.stringify({ version: 1, placements: current }),
         lighting_preset: presetRef.current,
+        light_intensity: lightIntensity,
+        light_warmth: lightWarmth,
+        light_ambience: lightAmbience,
       });
       setSaveState("saved");
       setError(null);
     } catch (err) {
       setSaveState("error");
       setError(err instanceof Error ? err.message : "gagal menyimpan");
+    }
+  }, [project.id, lightAmbience, lightIntensity, lightWarmth]);
+
+  const downloadPdf = useCallback(async () => {
+    try {
+      setExporting(true);
+      setError(null);
+      const { blob, fileName } = await exportProjectPdf(project.id);
+      if (blob.size === 0) throw new Error("PDF kosong");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "gagal mengunduh PDF");
+    } finally {
+      setExporting(false);
     }
   }, [project.id]);
 
@@ -344,15 +413,6 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
     [scheduleSave, selected, snapshot],
   );
 
-  const pickLighting = useCallback(
-    (value: string) => {
-      setPreset(value);
-      presetRef.current = value;
-      scheduleSave();
-    },
-    [scheduleSave],
-  );
-
   /* ---------- keyboard ---------- */
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -462,17 +522,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
             <input type="checkbox" checked={snapToGrid} onChange={(e) => setSnapToGrid(e.target.checked)} />
             Snap
           </label>
-          <select
-            value={preset}
-            onChange={(e) => pickLighting(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-300"
-          >
-            {LIGHTING_PRESETS.map((p) => (
-              <option key={p.value} value={p.value}>
-                {p.label}
-              </option>
-            ))}
-          </select>
+          <span className="text-[10px] text-slate-500">Preset: {preset}</span>
           <span className="ml-auto flex items-center gap-2 text-[11px]">
             <span className={saveState === "error" ? "text-red-300" : "text-slate-400"}>
               {saveState === "saving"
@@ -491,6 +541,14 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
               className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300"
             >
               Simpan
+            </button>
+            <button
+              type="button"
+              onClick={() => void downloadPdf()}
+              disabled={exporting}
+              className="rounded-lg border border-sky-500/40 px-3 py-1.5 font-semibold text-sky-200 disabled:opacity-60"
+            >
+              {exporting ? "Mengunduh PDF…" : "Export PDF Layout Sheet"}
             </button>
             <button
               type="button"
@@ -520,11 +578,35 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
             showGrid={showGrid}
             snapToGrid={snapToGrid}
             lightingPreset={preset}
+            light_intensity={lightIntensity}
+            light_warmth={lightWarmth}
+            light_ambience={lightAmbience}
             onSelect={setSelectedId}
             onChange={(id, patch) => update(id, patch, { save: false })}
             onCommit={scheduleSave}
             onGestureStart={snapshot}
             referenceImageUrl={referenceImageUrl}
+          />
+        </div>
+
+        {error && <div className="mx-auto mt-2 w-full rounded-lg bg-red-500/10 px-3 py-2 text-[11px] text-red-300">{error}</div>}
+
+        <div className="mx-auto mt-3 w-full max-w-3xl">
+          <LightingPanel
+            values={{
+              lighting_preset: preset,
+              light_intensity: lightIntensity,
+              light_warmth: lightWarmth,
+              light_ambience: lightAmbience,
+            }}
+            onChange={(next) => {
+              setLightIntensity(next.light_intensity);
+              setLightWarmth(next.light_warmth);
+              setLightAmbience(next.light_ambience);
+              scheduleLightingSave(next.lighting_preset, next.light_intensity, next.light_warmth, next.light_ambience);
+            }}
+            onPresetChange={pickLighting}
+            status={lightingStatus}
           />
         </div>
 

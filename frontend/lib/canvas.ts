@@ -105,6 +105,10 @@ export const LIGHTING_PRESETS = [
   { value: "dramatic_spot", label: "Dramatic Spot" },
   { value: "cool_tech", label: "Cool Tech" },
   { value: "natural_day", label: "Natural Day" },
+  { value: "expo_daylight", label: "Expo Daylight" },
+  { value: "warm_boutique", label: "Warm Boutique" },
+  { value: "dramatic_spotlight", label: "Dramatic Spotlight" },
+  { value: "neon_futuristic", label: "Neon Futuristic" },
 ] as const;
 
 /** Warna ambient per preset — dipakai BackgroundLayer kanvas. */
@@ -114,6 +118,10 @@ export const LIGHTING_BG: Record<string, { floor: string; wall: string; glow: st
   dramatic_spot: { floor: "#0f1115", wall: "#171a21", glow: "#a78bfa" },
   cool_tech: { floor: "#101c22", wall: "#14262e", glow: "#22d3ee" },
   natural_day: { floor: "#1f2328", wall: "#2b3138", glow: "#e2e8f0" },
+  expo_daylight: { floor: "#243044", wall: "#2f3f55", glow: "#f8fafc" },
+  warm_boutique: { floor: "#2b2118", wall: "#3d2d20", glow: "#fbbf24" },
+  dramatic_spotlight: { floor: "#0c0e12", wall: "#16181e", glow: "#c4b5fd" },
+  neon_futuristic: { floor: "#070b14", wall: "#0d1526", glow: "#22d3ee" },
 };
 
 /** Sisi yang terbuka (tidak berdinding) per tipe bukaan — dipakai BackgroundLayer. */

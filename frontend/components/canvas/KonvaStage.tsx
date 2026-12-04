@@ -6,7 +6,7 @@
 
 import Konva from "konva";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { Image as KonvaImage, Layer, Line, Rect, Stage, Text, Transformer } from "react-konva";
+import { Image as KonvaImage, Layer, Line, Rect, Circle, Stage, Text, Transformer } from "react-konva";
 
 import {
   MAJOR_GRID_CM,
@@ -43,6 +43,9 @@ type Props = {
   showGrid: boolean;
   snapToGrid: boolean;
   lightingPreset: string;
+  light_intensity: number;
+  light_warmth: number;
+  light_ambience: number;
   referenceImageUrl?: string | null;
   onSelect: (id: string | null) => void;
   onChange: (id: string, patch: Partial<PlacementLike>) => void;
@@ -102,6 +105,9 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
     showGrid,
     snapToGrid,
     lightingPreset,
+    light_intensity,
+    light_warmth,
+    light_ambience,
     referenceImageUrl,
     onSelect,
     onChange,
@@ -212,6 +218,13 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
   const refImageNode = referenceImageUrl ? images[referenceImageUrl] : undefined;
 
   return (
+    <div
+      style={{
+        position: "relative",
+        filter: `brightness(${0.6 + clamp(light_intensity / 2, 0, 1) * 0.8}) contrast(${0.85 + clamp(light_warmth, 0, 1) * 0.35}) sepia(${clamp(light_warmth, 0, 1) * 0.25})`,
+        transition: "filter 120ms linear",
+      }}
+    >
     <Stage
       width={STAGE_W * displayScale}
       height={STAGE_H * displayScale}
@@ -404,8 +417,48 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
           />
         )}
       </Layer>
+
+      {/* 4. LightingOverlayLayer (non-interactive, di atas grid & HUD) */}
+      <Layer listening={false}>
+        <Rect
+          x={0}
+          y={0}
+          width={STAGE_W}
+          height={STAGE_H}
+          fill={warmColor(light_warmth)}
+          opacity={0.08 + clamp(light_warmth, 0, 1) * 0.14}
+        />
+        <Rect
+          x={0}
+          y={0}
+          width={STAGE_W}
+          height={STAGE_H}
+          fill={ambienceColor(light_ambience)}
+          opacity={0.05 + clamp(light_ambience, 0, 1) * 0.1}
+        />
+        <Circle
+          x={STAGE_W / 2}
+          y={STAGE_H / 2}
+          radius={STAGE_W * 0.42}
+          fill={spotColor(light_intensity)}
+          opacity={0.1 + clamp(light_intensity, 0, 2) * 0.06}
+        />
+      </Layer>
     </Stage>
+    </div>
   );
 });
+
+function warmColor(warmth: number): string {
+  return warmth > 0.5 ? "#f59e0b" : "#38bdf8";
+}
+
+function ambienceColor(ambience: number): string {
+  return ambience > 0.5 ? "#8b5cf6" : "#334155";
+}
+
+function spotColor(intensity: number): string {
+  return intensity > 1 ? "#ffffff" : "#93c5fd";
+}
 
 export default KonvaStage;

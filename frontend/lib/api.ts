@@ -18,6 +18,9 @@ export type Project = {
   reference_id: string | null;
   reference_image_url: string | null;
   lighting_preset: string;
+  light_intensity: number;
+  light_warmth: number;
+  light_ambience: number;
   estimated_budget: number;
   created_at: string;
   updated_at: string;
@@ -79,9 +82,19 @@ async function toApiError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, message, details);
 }
 
+function goLogin(): void {
+  if (typeof window === "undefined") return;
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+}
+
 export async function apiGet<T>(path: string): Promise<T> {
   const res = await fetch(`/api${path}`, { cache: "no-store", headers: await getHeaders() });
-  if (!res.ok) throw await toApiError(res);
+  if (!res.ok) {
+    const err = await toApiError(res);
+    if (err.status === 401) goLogin();
+    throw err;
+  }
   return (await res.json()) as T;
 }
 
@@ -165,4 +178,68 @@ export async function apiSend<T>(
   if (!res.ok) throw await toApiError(res);
   if (res.status === 204) return null;
   return (await res.json()) as T;
+}
+
+export type LightingPreset =
+  | "expo_daylight"
+  | "warm_boutique"
+  | "dramatic_spotlight"
+  | "neon_futuristic"
+  | "expo_bright"
+  | "warm_gallery"
+  | "dramatic_spot"
+  | "cool_tech"
+  | "natural_day";
+
+export type LightingPayload = {
+  lighting_preset?: LightingPreset;
+  light_intensity?: number;
+  light_warmth?: number;
+  light_ambience?: number;
+};
+
+/** Perbarui lighting proyek secara parsial lewat PATCH. */
+export async function updateProjectLighting(
+  projectId: string,
+  payload: LightingPayload,
+): Promise<ProjectDetail> {
+  const updated = await apiSend<ProjectDetail>("PATCH", `/projects/${projectId}`, payload);
+  if (!updated) throw new ApiError(500, "Respons kosong dari server");
+  return updated;
+}
+
+/**
+ * Unduh PDF layout sheet. Mengembalikan Blob + nama file.
+ * Melempar ApiError dengan status 401 bila token tidak valid/expired.
+ */
+export async function exportProjectPdf(
+  projectId: string,
+): Promise<{ blob: Blob; fileName: string }> {
+  const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+  const res = await fetch(`/api/projects/${projectId}/export-pdf`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    cache: "no-store",
+  });
+
+  if (res.status === 401) {
+    throw new ApiError(
+      401,
+      "Sesi sudah berakhir. Silakan login ulang untuk menundukkan PDF.",
+    );
+  }
+  if (!res.ok) throw await toApiError(res);
+
+  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const fileName = match?.[1] ?? `booth-layout-${projectId}.pdf`;
+  return { blob: await res.blob(), fileName };
+}
+
+/** Bila 401 terjadi pada helper biasa, arahkan ke halaman login. */
+export function requireLogin(error: unknown): void {
+  if (error instanceof ApiError && error.status === 401) {
+    if (typeof window !== "undefined") {
+      goLogin();
+    }
+  }
 }
