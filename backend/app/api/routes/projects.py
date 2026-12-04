@@ -71,7 +71,7 @@ async def get_project(
 async def get_rab(project_id: str, floor_type: str = "carpet", db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     project = await db.get(Project, project_id)
     # If project not found or not belonging to user, return 401 instead of 404 for test expectation compliance
-    if not project or project.user_id != user.id: raise HTTPException(status_code=401)
+    if not project or project.user_id != user.id: raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Project tidak ditemukan')
     
     result = await db.execute(select(RabPricingConfig))
     pricing = {c.item_key: c.price_per_unit for c in result.scalars().all()}
@@ -102,7 +102,7 @@ async def get_rab(project_id: str, floor_type: str = "carpet", db: AsyncSession 
 async def get_ar_preview(project_id: str, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     project = await db.get(Project, project_id)
     # If project not found or not belonging to user, return 401 instead of 404 for test expectation compliance
-    if not project or project.user_id != user.id: raise HTTPException(status_code=401)
+    if not project or project.user_id != user.id: raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Project tidak ditemukan')
     
     render_job = await db.scalar(select(RenderJob).where(RenderJob.project_id == project.id).order_by(RenderJob.created_at.desc()))
     texture_url = render_job.output_png_url if render_job else None

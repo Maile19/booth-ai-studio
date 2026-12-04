@@ -47,7 +47,12 @@ async def remove_background(data: bytes, filename: str, content_type: str) -> Bg
             reason="BG_REMOVAL_API_URL / BG_REMOVAL_API_KEY belum dikonfigurasi",
         )
 
-    if not _url_is_usable(settings.bg_removal_api_url):
+    # Normalize Replicate slug
+    target_url = settings.bg_removal_api_url
+    if "/" in target_url and not target_url.startswith("http"):
+         target_url = f"https://api.replicate.com/v1/models/{target_url}/predictions"
+
+    if not _url_is_usable(target_url):
         return BgRemovalResult(
             status="failed",
             reason="BG_REMOVAL_API_URL tidak valid (harus URL http/https lengkap)",
@@ -57,7 +62,7 @@ async def remove_background(data: bytes, filename: str, content_type: str) -> Bg
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             response = await client.post(
-                settings.bg_removal_api_url,
+                target_url,
                 headers=headers,
                 files={"image": (filename, data, content_type)},
             )
