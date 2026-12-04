@@ -152,9 +152,7 @@ async def get_ar_preview(project_id: str, db: AsyncSession = Depends(get_db), us
     }
 
 
-from fastapi import APIRouter, Depends, HTTPException, status, Response
-from app.services.pdf_exporter import generate_project_pdf
-...
+
 @router.patch("/{project_id}", response_model=ProjectDetail)
 async def update_project(
     project_id: str,
