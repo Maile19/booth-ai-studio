@@ -23,7 +23,11 @@ export type Project = {
   updated_at: string;
 };
 
-export type ProjectDetail = Project & { asset_count: number; placement_count: number };
+export type ProjectDetail = Project & {
+  asset_count: number;
+  placement_count: number;
+  reference_image_url: string | null;
+};
 
 export type Asset = {
   id: string;

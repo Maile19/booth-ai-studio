@@ -1,10 +1,52 @@
 """Konfigurasi terpusat. Semua rahasia lewat environment / .env, tidak pernah hardcoded."""
+from __future__ import annotations
+
+import logging
+import os
 from functools import lru_cache
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 from urllib.parse import urlparse
 
-from pydantic import field_validator
+from dotenv import dotenv_values
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger("booth.config")
+
+# Kredensil layanan eksternal yang disimpan di backend/.env. File ini TIDAK boleh menimpa
+# variabel infrastruktur (DATABASE_URL, STORAGE_*, ENVIRONMENT, S3_*) yang tetap kepemilikan
+# deployment/systemd — hanya URL & key layanan eksternal yang dimuat, dan hanya bila
+# variabelnya belum ada di environment proses.
+_EXTRA_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"  # backend/.env
+_EXTERNAL_SERVICE_ENV_KEYS = (
+    "GPU_RENDER_API_URL",
+    "GPU_RENDER_API_KEY",
+    "LORA_TRAINING_API_URL",
+    "LORA_TRAINING_API_KEY",
+)
+
+
+def _load_backend_service_env() -> None:
+    """Muat kredensil layanan eksternal dari backend/.env (bila belum diset)."""
+    if not _EXTRA_ENV_FILE.is_file():
+        return
+    try:
+        values = dotenv_values(_EXTRA_ENV_FILE)
+    except Exception:  # pragma: no cover - file tidak valid
+        logger.warning("backend/.env tidak bisa dibaca, lewati pemuatan kredensil eksternal")
+        return
+    loaded = []
+    for key in _EXTERNAL_SERVICE_ENV_KEYS:
+        value = values.get(key)
+        if value and key not in os.environ:
+            os.environ[key] = value
+            loaded.append(key)
+    if loaded:
+        logger.info("Kredensil layanan eksternal dimuat dari backend/.env: %s", ", ".join(loaded))
+
+
+_load_backend_service_env()
 
 
 class Settings(BaseSettings):
@@ -44,17 +86,48 @@ class Settings(BaseSettings):
     r2_secret_access_key: str | None = None
     r2_public_base_url: str | None = None
 
-    # External AI services — hanya endpoint, tidak ada model di VPS ini
+    # External AI services — hanya endpoint, tidak ada model di VPS ini.
+    # Dua nama env didukung: GPU_RENDER_* (backend/.env, sumber utama) dan
+    # AI_RENDER_* (root .env, lama) — GPU_ diutamakan bila keduanya terisi.
     bg_removal_api_url: str | None = None
     bg_removal_api_key: str | None = None
-    gpu_render_api_url: str | None = None
-    gpu_render_api_key: str | None = None
-    lora_training_api_url: str | None = None
-    gpu_render_api_key: str | None = None
+    gpu_render_api_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GPU_RENDER_API_URL", "AI_RENDER_API_URL"),
+    )
+    gpu_render_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GPU_RENDER_API_KEY", "AI_RENDER_API_KEY"),
+    )
     lora_training_api_url: str | None = None
     lora_training_api_key: str | None = None
+    # Saat True, render selalu memakai MockRenderAdapter (tanpa jaringan/GPU).
+    ai_render_force_mock: bool = False
     webhook_hmac_secret: str = "default_secret_for_dev_only"
 
+    @field_validator("ai_render_force_mock", mode="before")
+    @classmethod
+    def _normalize_force_mock(cls, value: Any) -> bool:
+        if value is None or value == "":
+            return False
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+    @field_validator(
+        "bg_removal_api_url",
+        "gpu_render_api_url",
+        "lora_training_api_url",
+        mode="before",
+    )
+    @classmethod
+    def _normalize_optional_url(cls, value: str | None) -> str | None:
+        """"" / None dianggap "tidak dikonfigurasi" — aman untuk VPS tanpa kredensial."""
+        if value is None:
+            return None
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("bg_removal_api_url", "gpu_render_api_url", "lora_training_api_url")
     @classmethod
@@ -67,15 +140,16 @@ class Settings(BaseSettings):
         # Jika ada scheme, wajib http/https
         if parsed.scheme and parsed.scheme not in {"http", "https"}:
             raise ValueError(f"URL API eksternal tidak valid: {value!r} (scheme harus http/https)")
-    
+
         # Perbaikan: Izinkan slug Replicate (contoh: owner/model:version)
         # Replicate slug format: ^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+(:[a-f0-9]+)?$
         if not parsed.scheme and not parsed.netloc:
             import re
+
             slug_pattern = r"^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+(:[a-f0-9]+)?$"
             if not re.match(slug_pattern, value):
                 raise ValueError(f"Format API slug Replicate tidak valid: {value!r}")
-            
+
         return value
 
 

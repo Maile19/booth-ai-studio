@@ -18,6 +18,7 @@ import {
   type PlacementLike,
 } from "@/lib/canvas";
 import { AIRenderStudioPanel } from "../AIRenderStudioPanel";
+import { ReferenceSelectorModal } from "@/components/ReferenceSelectorModal";
 import { dataUrlToBlob, downloadDataUrl, type ExportMaps } from "@/lib/canvas-export";
 import type { AssetInfo, StageHandle } from "@/components/canvas/KonvaStage";
 
@@ -56,6 +57,10 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
   const [histVer, setHistVer] = useState(0);
   const [histSize, setHistSize] = useState({ past: 0, future: 0 });
   const [stageWidth, setStageWidth] = useState(880);
+  const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(
+    project.reference_image_url ?? null,
+  );
+  const [referenceOpen, setReferenceOpen] = useState(false);
 
   const stageRef = useRef<StageHandle>(null);
   const past = useRef<PlacementLike[][]>([]);
@@ -73,6 +78,13 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
   useEffect(() => {
     presetRef.current = preset;
   }, [preset]);
+
+  /* ---- integrasi galeri: /references dapat membuka modal di canvas ini ---- */
+  useEffect(() => {
+    const onReferenceSelected = () => setReferenceOpen(true);
+    window.addEventListener("reference-selected", onReferenceSelected);
+    return () => window.removeEventListener("reference-selected", onReferenceSelected);
+  }, []);
 
   const assetById = useMemo(() => {
     const map: Record<string, Asset> = {};
@@ -512,7 +524,44 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
             onChange={(id, patch) => update(id, patch, { save: false })}
             onCommit={scheduleSave}
             onGestureStart={snapshot}
+            referenceImageUrl={referenceImageUrl}
           />
+        </div>
+
+        {/* ---- Background referensi aktif (BackgroundLayer) ---- */}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/40 px-3 py-2 text-[11px]">
+          <span className="uppercase tracking-wider text-slate-400">Background referensi</span>
+          {referenceImageUrl ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={referenceImageUrl}
+                alt="Referensi aktif"
+                className="h-8 w-12 rounded border border-slate-700 object-cover"
+              />
+              <button
+                type="button"
+                onClick={() => setReferenceOpen(true)}
+                className="rounded border border-sky-700 px-2 py-1 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/10"
+              >
+                Ganti
+              </button>
+              <span className="ml-auto font-mono text-[10px] text-slate-500">
+                BackgroundLayer · opacity 0.6 · tersimpan di proyek
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-slate-500">Belum ada — pilih referensi di galeri.</span>
+              <button
+                type="button"
+                onClick={() => setReferenceOpen(true)}
+                className="rounded border border-sky-700 px-2 py-1 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/10"
+              >
+                Pilih Referensi
+              </button>
+            </>
+          )}
         </div>
 
         {error && (
@@ -808,6 +857,14 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
           </div>
         </div>
       )}
+
+      {/* ---- Pilih referensi galeri (apply-reference) ---- */}
+      <ReferenceSelectorModal
+        projectId={project.id}
+        isOpen={referenceOpen}
+        onClose={() => setReferenceOpen(false)}
+        onApplied={(url) => setReferenceImageUrl(url)}
+      />
     </section>
   );
 }

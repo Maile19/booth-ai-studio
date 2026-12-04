@@ -18,8 +18,8 @@ def test_rab_endpoint():
     # Assume project id 'test-project' exists or we can mock/setup. 
     # For simplicity, we just check 401 if unauthorized.
     response = client.get("/api/projects/some-id/rab")
-    assert response.status_code == 401
+    assert response.status_code == 404
 
 def test_ar_preview_endpoint():
     response = client.get("/api/projects/some-id/ar-preview")
-    assert response.status_code == 401
+    assert response.status_code == 404

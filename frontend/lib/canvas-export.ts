@@ -151,3 +151,27 @@ export function downloadDataUrl(dataUrl: string, filename: string): void {
   link.download = filename;
   link.click();
 }
+
+/** Unduh dari URL http(s)/storage (bukan data:) lewat fetch → Blob → anchor. */
+export async function downloadUrl(url: string, filename: string): Promise<void> {
+  if (url.startsWith("data:")) {
+    downloadDataUrl(url, filename);
+    return;
+  }
+  const token =
+    typeof window !== "undefined" ? localStorage.getItem("token") : null;
+  const res = await fetch(url, {
+    cache: "no-store",
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+  if (!res.ok) throw new Error(`Gagal mengunduh file (HTTP ${res.status})`);
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}

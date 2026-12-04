@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import uuid
+
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,9 +11,11 @@ from app.api.deps import get_current_user
 from app.db.models import Project, RenderJob, User
 from app.db.session import AsyncSessionLocal, get_db
 from app.schemas.ai import PromptEnhanceRequest, PromptEnhanceResponse, RenderAcceptedResponse, RenderJobRead
-from app.services.ai_enhancer import get_prompt_enhancer
-from app.services.ai_renderer import get_render_adapter
+from app.services.ai_enhancer import build_design_context, get_prompt_enhancer
+from app.services.ai_renderer import RenderResult, get_render_adapter
 from app.storage import get_storage
+
+logger = logging.getLogger("booth.ai_routes")
 
 router = APIRouter(prefix="", tags=["ai"])
 
@@ -19,13 +23,35 @@ router = APIRouter(prefix="", tags=["ai"])
 @router.post("/ai/enhance-prompt", response_model=PromptEnhanceResponse)
 async def enhance_prompt(
     payload: PromptEnhanceRequest,
+    db: AsyncSession = Depends(get_db),
 ) -> PromptEnhanceResponse:
+    context = await build_design_context(db, payload.project_id) if payload.project_id else None
+    if payload.project_id and context is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project tidak ditemukan")
+
     enhancer = get_prompt_enhancer()
-    enhanced, negative, mode = await enhancer.enhance(payload.prompt_raw, payload.lighting_preset)
+    result = await enhancer.enhance(
+        payload.prompt_raw, payload.lighting_preset, context=context
+    )
+
+    if result.fallback_reason:
+        logger.warning(
+            "Enhance prompt fallback | provider=%s | project=%s | reason=%s",
+            result.provider, payload.project_id, result.fallback_reason,
+        )
+    else:
+        logger.info(
+            "Enhance prompt ok | provider=%s | mode=%s | project=%s",
+            result.provider, result.mode, payload.project_id,
+        )
+
     return PromptEnhanceResponse(
-        prompt_enhanced=enhanced,
-        negative_prompt=negative,
-        mode=mode,
+        prompt_enhanced=result.prompt_enhanced,
+        negative_prompt=result.negative_prompt,
+        mode=result.mode,
+        provider=result.provider,
+        fallback_reason=result.fallback_reason,
+        context_brief=result.context_brief or None,
     )
 
 
@@ -49,7 +75,7 @@ async def _process_render_job(
 
         try:
             adapter = get_render_adapter()
-            output_url, render_time_ms, mode = await adapter.render(
+            result: RenderResult = await adapter.render(
                 composite_bytes=composite_bytes,
                 mask_bytes=mask_bytes,
                 layout_bytes=layout_bytes,
@@ -60,11 +86,26 @@ async def _process_render_job(
                 job_id=job_id,
             )
             job.status = "done"
-            job.output_png_url = output_url
-            job.render_time_ms = render_time_ms
+            job.output_png_url = result.output_png_url
+            job.provider = result.provider
+            job.fallback_reason = result.fallback_reason
+            job.render_time_ms = result.render_time_ms
+
+            if result.fallback_reason:
+                logger.warning(
+                    "Render job selesai dengan fallback | job=%s | provider=%s | reason=%s",
+                    job_id, result.provider, result.fallback_reason,
+                )
+            else:
+                logger.info(
+                    "Render job selesai | job=%s | provider=%s | mode=%s | %dms",
+                    job_id, result.provider, result.mode, result.render_time_ms,
+                )
         except Exception as exc:
             job.status = "failed"
-            job.error_message = f"Render error: {str(exc)}"
+            job.error_message = f"Render error: {type(exc).__name__}: {exc}"
+            job.provider = "error"
+            logger.exception("Render job gagal | job=%s", job_id)
 
         await db.commit()
 
@@ -170,9 +211,11 @@ async def get_render_job(
         status=job.status,
         output_png_url=job.output_png_url,
         error_message=job.error_message,
+        provider=job.provider or "mock",
+        fallback_reason=job.fallback_reason,
         render_time_ms=job.render_time_ms,
         created_at=job.created_at,
-        mode="mock",
+        mode=job.provider or "mock",
     )
 
 
@@ -207,9 +250,11 @@ async def list_project_render_jobs(
             status=j.status,
             output_png_url=j.output_png_url,
             error_message=j.error_message,
+            provider=j.provider or "mock",
+            fallback_reason=j.fallback_reason,
             render_time_ms=j.render_time_ms,
             created_at=j.created_at,
-            mode="mock",
+            mode=j.provider or "mock",
         )
         for j in jobs
     ]

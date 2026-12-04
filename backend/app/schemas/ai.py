@@ -22,6 +22,9 @@ class PromptEnhanceResponse(BaseModel):
     prompt_enhanced: str
     negative_prompt: str
     mode: Literal["mock", "live"]
+    provider: str = "mock"
+    fallback_reason: str | None = None
+    context_brief: str | None = None
 
 
 class RenderJobRead(BaseModel):
@@ -39,6 +42,10 @@ class RenderJobRead(BaseModel):
     status: str
     output_png_url: str | None = None
     error_message: str | None = None
+    # Transparansi provider (Tahap 4): "replicate" | "external-http" | "mock" | ""
+    provider: str = ""
+    # Alasan fallback ke mock bila provider eksternal gagal (kosong = tanpa fallback)
+    fallback_reason: str | None = None
     render_time_ms: int | None = None
     created_at: datetime
     mode: str = "mock"

@@ -2,12 +2,22 @@
 import React, { useState, useEffect } from 'react';
 import { apiGet } from '@/lib/api';
 
+type RabItem = {
+  item: string;
+  subtotal: number;
+};
+
+type RabData = {
+  breakdown: RabItem[];
+  grand_total: number;
+};
+
 export const RabPanel = ({ projectId }: { projectId: string }) => {
-  const [rab, setRab] = useState<any>(null);
+  const [rab, setRab] = useState<RabData | null>(null);
   const [floorType, setFloorType] = useState('carpet');
 
   useEffect(() => {
-    apiGet(`/projects/${projectId}/rab?floor_type=${floorType}`).then(setRab);
+    apiGet<RabData>(`/projects/${projectId}/rab?floor_type=${floorType}`).then(setRab);
   }, [projectId, floorType]);
 
   if (!rab) return <div>Loading...</div>;
@@ -20,7 +30,7 @@ export const RabPanel = ({ projectId }: { projectId: string }) => {
         <option value="vinyl">Vinyl</option>
       </select>
       <div className="mt-2">
-        {rab.breakdown.map((item: any, i: number) => (
+        {rab.breakdown.map((item, i) => (
           <div key={i} className="flex justify-between">
             <span>{item.item}</span>
             <span>{item.subtotal.toLocaleString('id-ID', { style: 'currency', currency: 'IDR' })}</span>

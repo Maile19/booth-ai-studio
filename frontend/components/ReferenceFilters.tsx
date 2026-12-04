@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 
 export type ReferenceFilter = {
   category_slug: string;
@@ -41,17 +41,6 @@ const REF_OPTIONS = [
 
 export function useReferenceFilters(initial: ReferenceFilter) {
   const [filters, setFilters] = useState<ReferenceFilter>(initial);
-  const [options, setOptions] = useState<{ slug: string; label: string; count: number }[]>([]);
-
-  const applyFilters = useMemo(() => {
-    const params = new URLSearchParams();
-    if (filters.category_slug) params.append("category_slug", filters.category_slug);
-    if (filters.style_tag) params.append("style_tag", filters.style_tag);
-    if (filters.q) params.append("q", filters.q);
-    params.append("page", String(filters.page));
-    params.append("limit", String(filters.limit));
-    return params.toString();
-  }, [filters]);
 
   const setCategory = useCallback((slug: string) => {
     setFilters((f) => ({ ...f, category_slug: slug, page: 1 }));
@@ -69,25 +58,18 @@ export function useReferenceFilters(initial: ReferenceFilter) {
     setFilters((f) => ({ ...f, page }));
   }, []);
 
-  const setLimit = useCallback((limit: number) => {
-    setFilters((f) => ({ ...f, limit }));
-  }, []);
-
   return {
     filters,
-    applyFilters,
     setCategory,
     setStyleTag,
     setQ,
     setPage,
-    setLimit,
-    options,
     REF_OPTIONS,
   };
 }
 
 export function ReferenceFiltersUI({ initial }: { initial: ReferenceFilter }) {
-  const { filters, applyFilters, setCategory, setStyleTag, setQ, setPage, setLimit, options, REF_OPTIONS } = useReferenceFilters(initial);
+  const { filters, setCategory, setStyleTag, setQ, setPage, REF_OPTIONS } = useReferenceFilters(initial);
 
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-3 mb-4">

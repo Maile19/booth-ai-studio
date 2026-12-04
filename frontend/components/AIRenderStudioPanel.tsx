@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiGet, apiPostForm, apiPostJson } from "@/lib/api";
-import { dataUrlToBlob, downloadDataUrl, type ExportMaps } from "@/lib/canvas-export";
+import { dataUrlToBlob, downloadUrl, type ExportMaps } from "@/lib/canvas-export";
 
 export type RenderJob = {
   id: string;
@@ -11,13 +11,22 @@ export type RenderJob = {
   prompt_hermes_enhanced: string | null;
   strictness_level: number;
   composite_url: string | null;
-  status: "queued" | "processing" | "done" | "failed";
+  status: "queued" | "processing" | "completed" | "done" | "failed";
   output_png_url: string | null;
   error_message: string | null;
   render_time_ms: number | null;
+  provider?: string | null;
+  fallback_reason?: string | null;
   created_at: string;
   mode: string;
 };
+
+const POLL_MS = 1500;
+const MAX_POLLS = 120; // ± 3 menit, lalu berhenti dengan pesan timeout
+
+/** Backend lama mengembalikan "done"; UI memakai "completed" secara konsisten. */
+const normalizeJob = (job: RenderJob): RenderJob =>
+  job.status === "done" ? { ...job, status: "completed" } : job;
 
 type Props = {
   projectId: string;
@@ -53,6 +62,19 @@ export function AIRenderStudioPanel({
   const [history, setHistory] = useState<RenderJob[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [compositePreview, setCompositePreview] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+
+  // polling terbatas + bersih saat unmount
+  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollAttempts = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimer.current) clearInterval(pollTimer.current);
+      pollTimer.current = null;
+    };
+  }, []);
 
   // Load history on mount
   useEffect(() => {
@@ -62,9 +84,9 @@ export function AIRenderStudioPanel({
 
   async function loadHistory() {
     try {
-      const jobs = await apiGet<RenderJob[]>(`/projects/${projectId}/render-jobs`);
+      const jobs = (await apiGet<RenderJob[]>(`/projects/${projectId}/render-jobs`)).map(normalizeJob);
       setHistory(jobs);
-      if (jobs.length > 0 && jobs[0].status === "done") {
+      if (jobs.length > 0 && jobs[0].status === "completed") {
         setCurrentJob(jobs[0]);
       }
     } catch {
@@ -76,19 +98,25 @@ export function AIRenderStudioPanel({
     if (!promptRaw.trim()) return;
     setEnhancing(true);
     setError(null);
+    setInfo(null);
     try {
       const res = await apiPostJson<{
         prompt_enhanced: string;
         negative_prompt: string;
         mode: string;
+        fallback_reason?: string | null;
       }>("/ai/enhance-prompt", {
         project_id: projectId,
         prompt_raw: promptRaw,
         lighting_preset: lightingPreset,
       });
+      // Isi ke field editor yang MUNGKIN DIUBAI pengguna (bukan read-only)
       setPromptEnhanced(res.prompt_enhanced);
       setNegativePrompt(res.negative_prompt);
       setModeBadge(res.mode);
+      if (res.fallback_reason) {
+        setInfo(`Enhancer berjalan dengan fallback: ${res.fallback_reason}`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal enhance prompt");
     } finally {
@@ -96,9 +124,24 @@ export function AIRenderStudioPanel({
     }
   }
 
+  async function handleDownload() {
+    if (!currentJob?.output_png_url) return;
+    setDownloading(true);
+    setError(null);
+    try {
+      // Mendukung data: (fallback) maupun URL http(s)/storage via fetch → Blob
+      await downloadUrl(currentJob.output_png_url, `render_${currentJob.id}.png`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal mengunduh PNG");
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   async function handleGenerate() {
     setGenerating(true);
     setError(null);
+    setInfo(null);
     try {
       // 1. Export maps from Konva stage
       const maps = await onExportMaps();
@@ -122,25 +165,44 @@ export function AIRenderStudioPanel({
 
       setModeBadge(accepted.mode);
 
-      // 4. Poll until job completion
+      // 4. Poll sampai terminal (completed/failed) — batas MAX_POLLS, bersih saat unmount
       const jobId = accepted.job_id;
-      const pollInterval = setInterval(async () => {
+      if (pollTimer.current) clearInterval(pollTimer.current);
+      pollAttempts.current = 0;
+      pollTimer.current = setInterval(async () => {
+        pollAttempts.current += 1;
         try {
-          const job = await apiGet<RenderJob>(`/render-jobs/${jobId}`);
+          const job = normalizeJob(await apiGet<RenderJob>(`/render-jobs/${jobId}`));
           setCurrentJob(job);
-          if (job.status === "done" || job.status === "failed") {
-            clearInterval(pollInterval);
+
+          if (job.status === "completed" || job.status === "failed") {
+            if (pollTimer.current) clearInterval(pollTimer.current);
+            pollTimer.current = null;
             setGenerating(false);
             loadHistory();
+            if (job.status === "failed") {
+              setError(job.error_message ?? "Render gagal.");
+            } else if (job.fallback_reason) {
+              setInfo(`Render selesai dengan fallback: ${job.fallback_reason}`);
+            }
+          } else if (pollAttempts.current >= MAX_POLLS) {
+            if (pollTimer.current) clearInterval(pollTimer.current);
+            pollTimer.current = null;
+            setGenerating(false);
+            setError(`Timeout menunggu render (maks ${MAX_POLLS} polling). Silakan coba lagi.`);
           }
-        } catch {
-          clearInterval(pollInterval);
+        } catch (err) {
+          if (pollTimer.current) clearInterval(pollTimer.current);
+          pollTimer.current = null;
           setGenerating(false);
+          setError(`Gagal memantau status render: ${err instanceof Error ? err.message : "unknown"}`);
         }
-      }, 1500);
+      }, POLL_MS);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memulai render");
+      if (pollTimer.current) clearInterval(pollTimer.current);
+      pollTimer.current = null;
       setGenerating(false);
+      setError(err instanceof Error ? err.message : "Gagal memulai render");
     }
   }
 
@@ -158,6 +220,12 @@ export function AIRenderStudioPanel({
       {error && (
         <div className="rounded-lg border border-red-500/30 bg-red-950/40 p-3 text-xs text-red-300">
           ⚠️ {error}
+        </div>
+      )}
+
+      {info && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-950/30 p-3 text-xs text-amber-200">
+          ⚠️ {info}
         </div>
       )}
 
@@ -262,13 +330,23 @@ export function AIRenderStudioPanel({
       </div>
 
       {/* Preview Before - After */}
-      {currentJob && currentJob.status === "done" && currentJob.output_png_url && (
+      {currentJob && currentJob.status === "completed" && currentJob.output_png_url && (
         <div className="mt-2 flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-950 p-4">
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">Hasil Preview Before – After</h4>
-            <span className="text-xs font-mono text-emerald-400">
-              Waktu Render: {currentJob.render_time_ms ?? 0} ms
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="rounded border border-slate-700 px-2 py-0.5 text-[10px] font-mono text-slate-300">
+                Provider: {currentJob.provider || currentJob.mode || "—"}
+              </span>
+              {currentJob.fallback_reason && (
+                <span className="rounded border border-amber-500/40 bg-amber-950/40 px-2 py-0.5 text-[10px] font-mono text-amber-300">
+                  Fallback: {currentJob.fallback_reason}
+                </span>
+              )}
+              <span className="text-xs font-mono text-emerald-400">
+                Waktu Render: {currentJob.render_time_ms ?? 0} ms
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -302,10 +380,11 @@ export function AIRenderStudioPanel({
           <div className="flex justify-end mt-2">
             <button
               type="button"
-              onClick={() => downloadDataUrl(currentJob.output_png_url!, `render_${currentJob.id}.png`)}
+              onClick={handleDownload}
+              disabled={downloading}
               className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-4 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-900/50 transition flex items-center gap-2"
             >
-              📥 Download PNG (Render Result)
+              {downloading ? "⏳ Mengunduh..." : "📥 Download PNG (Render Result)"}
             </button>
           </div>
         </div>

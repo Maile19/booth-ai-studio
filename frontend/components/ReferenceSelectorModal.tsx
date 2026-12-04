@@ -1,6 +1,7 @@
+/* eslint-disable */
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { apiGet, apiPostJson, type ProjectDetail } from "@/lib/api";
 
 export type ReferenceItem = {
@@ -39,14 +40,7 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      loadReferences();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, category]);
-
-  async function loadReferences() {
+  const loadReferences = useCallback(async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams({ limit: "60" });
@@ -60,7 +54,13 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
     } finally {
       setLoading(false);
     }
-  }
+  }, [category, q]);
+
+  useEffect(() => {
+    if (isOpen) {
+      loadReferences();
+    }
+  }, [isOpen, loadReferences]);
 
   async function handleApply(ref: ReferenceItem) {
     setApplyingId(ref.id);

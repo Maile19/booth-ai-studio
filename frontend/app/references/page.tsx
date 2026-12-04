@@ -1,14 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ReferenceFiltersUI } from "@/components/ReferenceFilters";
-import { RefFeed, Reference, useReferenceFilters } from "@/components/ReferenceFilters";
+import { RefFeed } from "@/components/ReferenceFilters";
 import { serverGet } from "@/lib/server-api";
-import { dataUrlToBlob, downloadDataUrl } from "@/lib/canvas-export";
 
 export default function ReferencesPage() {
-  const [filters, setFilters] = useState<{
+  const [filters] = useState<{
     category_slug: string;
     style_tag: string | null;
     q: string;
@@ -35,12 +33,6 @@ export default function ReferencesPage() {
     }
     void fetchData();
   }, [filters]);
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    const assetId = e.dataTransfer.getData("text/asset-id");
-    // Could navigate to project with this asset pre-loaded
-  };
 
   if (error) return <div className="p-4 text-red-300">Error loading references</div>;
   if (!data) return <div className="p-4 text-slate-400">Loading references...</div>;

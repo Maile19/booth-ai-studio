@@ -186,6 +186,10 @@ class RenderJob(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", server_default="queued")
     output_png_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Transparansi provider: "replicate" | "external-http" | "mock" | "" (mock/default)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
+    # Alasan fallback ke mock saat provider eksternal gagal (kosong = tanpa fallback)
+    fallback_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     render_time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
 
