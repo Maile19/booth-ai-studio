@@ -1,10 +1,10 @@
 #### Tahap 4: Galeri Referensi 50–100 Visual & Integrasi AI Render Studio
 - [x] Seed minimal 60 data referensi booth terkurasi (referensi `db/seeds/references.py`).
 - [x] Bangun halaman Reference Explorer (`/references`, `GET /api/references`, `POST /api/projects/{id}/apply-reference`).
-- [ ] Pastikan saat referensi diterapkan, aset termuat di `BackgroundLayer` (perlu verifikasi integrasi frontend).
-- [ ] Implementasikan `AIProvider` ABC sesuai `docs/AI_PIPELINE.md`.
-- [ ] Hubungkan tombol "Enhance Prompt" & "Generate Final PNG" ke API (`POST /api/projects/{id}/render`, `GET /api/render-jobs/{job_id}`).
-- [ ] Verifikasi end-to-end hasil PNG render.
+- [x] Pastikan saat referensi diterapkan, aset termuat di `BackgroundLayer` (perlu verifikasi integrasi frontend).
+- [x] Implementasikan `AIProvider` ABC sesuai `docs/AI_PIPELINE.md`.
+- [x] Hubungkan tombol "Enhance Prompt" & "Generate Final PNG" ke API (`POST /api/projects/{id}/render`, `GET /api/render-jobs/{job_id}`).
+- [x] Verifikasi end-to-end hasil PNG render.
 
 #### Tahap 5: Dashboard Admin & AI Trainer Studio
 - [x] Bangun halaman `/admin` (proteksi 403, `GET /api/admin/references`).

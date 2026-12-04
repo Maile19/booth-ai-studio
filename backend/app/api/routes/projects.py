@@ -98,6 +98,35 @@ async def get_rab(project_id: str, floor_type: str = "carpet", db: AsyncSession 
     await db.commit()
     return {"breakdown": [{"item": "Lantai", "subtotal": floor_price}, {"item": "Dinding", "subtotal": wall_price}, {"item": "Lighting", "subtotal": lighting_price}, {"item": "Assets", "subtotal": assets_total}], "grand_total": grand_total}
 
+@router.post("/{project_id}/apply-reference", response_model=ProjectDetail)
+async def apply_reference(
+    project_id: str,
+    payload: ApplyReferencePayload,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ProjectDetail:
+    project = await db.get(Project, project_id)
+    if not project or project.user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project tidak ditemukan")
+    
+    reference = await db.get(CuratedReference, payload.reference_id)
+    if not reference or reference.status != "approved":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Referensi tidak valid")
+    
+    project.reference_id = reference.id
+    await db.commit()
+    await db.refresh(project)
+    
+    asset_count = await db.scalar(select(func.count(UserAsset.id)).where(UserAsset.user_id == user.id))
+    placement_count = await db.scalar(select(func.count(CanvasPlacement.id)).where(CanvasPlacement.project_id == project.id))
+    
+    return ProjectDetail(
+        **ProjectRead.model_validate(project).model_dump(),
+        asset_count=int(asset_count or 0),
+        placement_count=int(placement_count or 0),
+        reference_image_url=reference.image_url,
+    )
+
 @router.get("/{project_id}/ar-preview")
 async def get_ar_preview(project_id: str, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     project = await db.get(Project, project_id)
@@ -117,3 +146,4 @@ async def get_ar_preview(project_id: str, db: AsyncSession = Depends(get_db), us
         "lighting_preset": project.lighting_preset,
         "texture_url": texture_url
     }
+

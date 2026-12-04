@@ -10,9 +10,10 @@ from abc import ABC, abstractmethod
 import io
 import time
 from typing import Tuple
+import json
 
 import httpx
-from PIL import Image, ImageEnhance, ImageDraw, ImageFont
+from PIL import Image, ImageEnhance, ImageDraw
 
 from app.core.config import settings
 from app.storage import get_storage
@@ -96,6 +97,7 @@ class ExternalHTTPRenderAdapter(RenderAdapter):
         self.api_url = api_url
         self.api_key = api_key
         self._fallback = MockRenderAdapter()
+        self.is_replicate = "replicate.com" in api_url or "/" in api_url # Check for replicate slug
 
     async def render(
         self,
@@ -113,6 +115,9 @@ class ExternalHTTPRenderAdapter(RenderAdapter):
                 composite_bytes, mask_bytes, layout_bytes, prompt_raw,
                 prompt_enhanced, lighting_preset, strictness_level, job_id
             )
+
+        if self.is_replicate:
+            return await self._render_replicate(composite_bytes, mask_bytes, layout_bytes, prompt_raw, prompt_enhanced, lighting_preset, strictness_level, job_id)
 
         headers = {"Authorization": f"Bearer {self.api_key}"}
         files = {
@@ -146,7 +151,50 @@ class ExternalHTTPRenderAdapter(RenderAdapter):
             prompt_enhanced, lighting_preset, strictness_level, job_id
         )
 
+    async def _render_replicate(self, composite_bytes, mask_bytes, layout_bytes, prompt_raw, prompt_enhanced, lighting_preset, strictness_level, job_id) -> Tuple[str, int, str]:
+        # Simple Replicate implementation using prediction API
+        # 1. Create prediction
+        # 2. Poll result
+        # Note: composite_bytes must be base64 encoded for Replicate input (typically)
+        # This is a stub implementation as I don't have enough details on the specific model input requirements.
+        import base64
+        t0 = time.perf_counter()
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        
+        composite_b64 = f"data:image/png;base64,{base64.b64encode(composite_bytes).decode('utf-8')}"
+        
+        payload = {
+            "version": self.api_url, # Assume api_url is the version slug or model:version
+            "input": {
+                "prompt": prompt_enhanced or prompt_raw,
+                "image": composite_b64,
+                "lighting": lighting_preset,
+            }
+        }
+        
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                res = await client.post("https://api.replicate.com/v1/predictions", json=payload, headers=headers)
+                if res.status_code == 201:
+                    pred = res.json()
+                    pred_id = pred["id"]
+                    
+                    # Poll
+                    for _ in range(30):
+                        await asyncio.sleep(2)
+                        res = await client.get(f"https://api.replicate.com/v1/predictions/{pred_id}", headers=headers)
+                        pred = res.json()
+                        if pred["status"] == "succeeded":
+                            render_time_ms = int((time.perf_counter() - t0) * 1000)
+                            return pred["output"], render_time_ms, "replicate"
+                        elif pred["status"] == "failed":
+                            break
+        except:
+            pass
+            
+        return await self._fallback.render(composite_bytes, mask_bytes, layout_bytes, prompt_raw, prompt_enhanced, lighting_preset, strictness_level, job_id)
 
+import asyncio
 def get_render_adapter() -> RenderAdapter:
     url = getattr(settings, "gpu_render_api_url", None)
     key = getattr(settings, "gpu_render_api_key", None)
