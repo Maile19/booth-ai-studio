@@ -1,0 +1,79 @@
+# Booth AI Studio — reverse proxy Nginx contoh.
+# Pasang ke /etc/nginx/sites-available/booth-ai dan aktifkan symlink ke sites-enabled.
+# Sesuaikan server_name, jalur sertifikat, dan CORS_ORIGINS backend.
+#
+# Alur: client :443 -> Nginx -> Next.js (127.0.0.1:5050) untuk halaman;
+#       /api/ dan /media/ -> FastAPI (127.0.0.1:8001).
+
+upstream booth_ai_frontend {
+    server 127.0.0.1:5050;
+    keepalive 16;
+}
+
+upstream booth_ai_backend {
+    server 127.0.0.1:8001;
+    keepalive 16;
+}
+
+server {
+    listen 80;
+    server_name imaging.apologets.com _;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name imaging.apologets.com;
+
+    ssl_certificate     /etc/letsencrypt/live/imaging.apologets.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/imaging.apologets.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+
+    client_max_body_size 25M;
+    proxy_read_timeout 300s;
+    proxy_send_timeout 300s;
+
+    # Aset statis Next.js (hash di URL, aman di-cache permanen).
+    location /_next/static/ {
+        proxy_pass http://booth_ai_frontend;
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    location / {
+        proxy_pass http://booth_ai_frontend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # API: stream upload & jendela waktu lebih longgar untuk render AI.
+    location /api/ {
+        proxy_pass http://booth_ai_backend;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    # Media lokal (hanya dipakai STORAGE_BACKEND=local). Produksi memakai URL R2/S3 absolut.
+    location /media/ {
+        proxy_pass http://booth_ai_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

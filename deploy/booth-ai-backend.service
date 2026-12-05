@@ -1,3 +1,4 @@
+# LEGACY — gunakan deploy/systemd/booth-ai-backend.service.example untuk deploy baru.
 [Unit]
 Description=Booth AI Backend Service
 After=network.target

@@ -144,7 +144,6 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
                 className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-2.5 transition hover:border-sky-500/50 hover:bg-slate-900"
               >
                 <div>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={ref.thumbnail_url}
                     alt={ref.caption_text}

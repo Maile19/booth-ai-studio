@@ -19,6 +19,14 @@
 - [x] WebAR / 3D Scale 1:1 Preview (`GET /api/projects/{id}/ar-preview` terverifikasi di `tests/test_phase6.py`).
 
 #### Tahap 7: Hardening Produksi & Deployment VPS 2 vCPU
-- [ ] Siapkan .env.example, template systemd, dan panduan konfigurasi live.
-- [x] Audit keamanan awal (SSRF di `backend/app/core/config.py` diperketat).
-- [ ] Final check keseluruhan fitur di lingkungan produksi.
+- [x] Template konfigurasi & panduan deployment — `.env.example` (root) memuat seluruh variabel aktif (App/Auth, DB/Storage, AI/Replicate, Frontend) dengan placeholder aman; `backend/.env.example` dilengkapi `JWT_SECRET`, `AI_RENDER_FORCE_MOCK`, `BOOTH_ALLOW_PRIVATE_URLS`, `WEBHOOK_HMAC_SECRET`, `S3_*`; template `deploy/systemd/booth-ai-backend.service.example`, `deploy/systemd/booth-ai-frontend.service.example`, `deploy/nginx/booth-ai-studio.conf.example`; runbook `docs/DEPLOYMENT.md` + ringkasan `README.md` (arsitektur, venv, pin `opentelemetry-api==1.39.1`, Alembic + backup DB, Replicate/mock toggle, restart/health).
+- [x] Hardening, secret scan & bersihkan 2 warning ESLint — `.gitignore` menambahkan `*.bak*`, `*.backup`, `!.env.local.example`; audit `git ls-files`: 0 file `.env`/`*.db`/`_storage`/`.bak` ter-track; `git grep` pattern `r8_`, `sk-(live|proj)_`, `AKIA`, `BEGIN PRIVATE KEY` = 0 match; `frontend/app/projects/[id]/ar/page.tsx` dan `frontend/components/ReferenceSelectorModal.tsx` dibersihkan; `npm run lint` = 0 errors, 0 warnings.
+- [x] Final check keseluruhan fitur di lingkungan produksi — backend `pytest -vv`: **24 passed, 1 warning** (warning `StarletteDeprecationWarning` dari `fastapi/testclient`, bukan kegagalan tes); frontend `npm run build`: compiled successfully, TypeScript lulus, 7 route; `git status` bersih setelah commit; push ke `origin/main`.
+- [x] Verifikasi live setelah restart frontend — `booth-ai-backend` & `booth-ai-frontend` `active`; `/api/health` 200 (DB 11 tabel); `http://127.0.0.1:5050` 200; `https://imaging.apologets.com` 200; `/api/admin/system-monitor` tanpa token 401.
+- [x] Sinkronisasi `docs/TASKS.md` — seluruh checkbox Tahap 7 `[x]`; `grep -n "\- \[ \]" docs/TASKS.md` = 0 baris.
+
+> Catatan lingkungan live: backend yang berjalan masih memakai `ENVIRONMENT=development`
+> dan `STORAGE_BACKEND=local` sesuai `.env` yang ada (tidak diubah mengikuti aturan
+> operasi). Template production dan `docs/DEPLOYMENT.md` menuntut
+> `ENVIRONMENT=production` + `STORAGE_BACKEND=s3`; migrasi storage production
+> merupakan langkah terpisah setelah backup.

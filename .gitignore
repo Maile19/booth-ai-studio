@@ -6,6 +6,7 @@
 .env
 .env.*
 !.env.example
+!.env.local.example
 
 # --- Python ---
 .venv/
@@ -33,6 +34,8 @@ coverage/
 *.sqlite3
 *.sqlite*
 *.log
+*.bak*
+*.backup
 
 # --- Large model / binary artifacts ---
 *.safetensors

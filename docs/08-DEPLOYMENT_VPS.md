@@ -1,5 +1,10 @@
 ### [08] DEPLOYMENT_VPS — Panduan Produksi VPS 2 vCPU
 
+> **Catatan:** runbook produksi terkini ada di `docs/DEPLOYMENT.md` (port 8001/5050,
+> template `deploy/`, pin `opentelemetry-api==1.39.1`). Bagian ini masih memuat
+> variabel/port usang (5000/8000, `APP_ENV`, `LOCAL_MEDIA_DIR`, `R2_*`); jangan
+> dipakai untuk deploy baru.
+
 #### 1. Aturan Resource & Port
 - **Port 5000 (`ai-image-studio`) DILARANG disentuh/dihentikan.**
 - Aplikasi Booth AI berjalan di:

@@ -1,0 +1,39 @@
+# Booth AI Studio — unit systemd contoh frontend
+# Salin ke /etc/systemd/system/booth-ai-frontend.service.
+# WAJIB build dulu (npm ci && npm run build) dengan API_INTERNAL_URL diset,
+# karena next.config.ts membaca variabel itu saat build.
+[Unit]
+Description=Booth AI Studio Frontend (Next.js)
+Documentation=https://imaging.apologets.com
+After=network-online.target booth-ai-backend.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/workspace/booth-ai-studio/frontend
+
+Environment=FRONTEND_PORT=5050
+EnvironmentFile=-/etc/booth-ai-studio/frontend.env
+Environment=NODE_ENV=production
+
+ExecStart=/usr/bin/npm run start -- --port ${FRONTEND_PORT}
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGINT
+
+MemoryMax=768M
+TasksMax=256
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/home/ubuntu/workspace/booth-ai-studio/frontend
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
