@@ -109,41 +109,101 @@ async function toApiError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, message, details);
 }
 
+export function clearLocalSession(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem("token");
+}
+
 function goLogin(): void {
   if (typeof window === "undefined") return;
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
   window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
 }
 
-export async function apiGet<T>(path: string): Promise<T> {
-  const res = await fetch(`/api${path}`, { cache: "no-store", headers: await getHeaders() });
+function handleUnauthorized(): void {
+  clearLocalSession();
+  goLogin();
+}
+
+type RequestOptions = { silent401?: boolean };
+type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
+
+async function apiRequest<T>(
+  path: string,
+  init: ApiRequestInit = {},
+  options: RequestOptions = {},
+): Promise<T | null> {
+  const res = await fetch(`/api${path}`, {
+    cache: "no-store",
+    ...init,
+    headers: { ...await getHeaders(), ...init.headers },
+  });
   if (!res.ok) {
     const err = await toApiError(res);
-    if (err.status === 401) goLogin();
+    if (err.status === 401 && !options.silent401) handleUnauthorized();
     throw err;
   }
+  if (res.status === 204) return null;
   return (await res.json()) as T;
+}
+
+export async function apiGet<T>(path: string, options?: RequestOptions): Promise<T> {
+  const data = await apiRequest<T>(path, {}, options);
+  if (data === null) throw new ApiError(500, "Respons kosong dari server");
+  return data;
 }
 
 export async function apiPostJson<T>(path: string, payload: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
+  const data = await apiRequest<T>(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...await getHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw await toApiError(res);
-  return (await res.json()) as T;
+  if (data === null) throw new ApiError(500, "Respons kosong dari server");
+  return data;
 }
 
 export async function apiPostForm<T>(path: string, form: FormData): Promise<T> {
-  const res = await fetch(`/api${path}`, { method: "POST", body: form, headers: await getHeaders() });
-  if (!res.ok) throw await toApiError(res);
-  return (await res.json()) as T;
+  const data = await apiRequest<T>(path, { method: "POST", body: form });
+  if (data === null) throw new ApiError(500, "Respons kosong dari server");
+  return data;
 }
 
 export async function apiDelete(path: string): Promise<void> {
-  const res = await fetch(`/api${path}`, { method: "DELETE", headers: await getHeaders() });
-  if (!res.ok && res.status !== 204) throw await toApiError(res);
+  await apiRequest<void>(path, { method: "DELETE" });
+}
+
+export async function logout(): Promise<void> {
+  try {
+    await fetch("/api/auth/logout", { method: "POST", headers: await getHeaders() });
+  } catch {
+    /* logout lokal tetap dijalankan walau jaringan gagal */
+  }
+  if (typeof window !== "undefined") {
+    clearLocalSession();
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.href = "/login";
+  }
+}
+
+export async function bootstrapSession(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  if (window.location.pathname === "/login") return false;
+  const token = localStorage.getItem("token");
+  if (!token) return false;
+  try {
+    const res = await fetch("/api/auth/sync-cookie", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.status === 401) {
+      handleUnauthorized();
+      return false;
+    }
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export type RenderAcceptedResponse = {
@@ -328,15 +388,11 @@ export async function apiSend<T>(
   path: string,
   payload?: unknown,
 ): Promise<T | null> {
-  const res = await fetch(`/api${path}`, {
+  return apiRequest<T>(path, {
     method,
-    headers: { ... (payload !== undefined ? { "Content-Type": "application/json" } : {}), ...await getHeaders() },
+    headers: payload !== undefined ? { "Content-Type": "application/json" } : {},
     body: payload === undefined ? undefined : JSON.stringify(payload),
-    cache: "no-store",
   });
-  if (!res.ok) throw await toApiError(res);
-  if (res.status === 204) return null;
-  return (await res.json()) as T;
 }
 
 export type LightingPreset =
@@ -381,6 +437,7 @@ export async function exportProjectPdf(
   });
 
   if (res.status === 401) {
+    handleUnauthorized();
     throw new ApiError(
       401,
       "Sesi sudah berakhir. Silakan login ulang untuk menundukkan PDF.",
@@ -397,8 +454,6 @@ export async function exportProjectPdf(
 /** Bila 401 terjadi pada helper biasa, arahkan ke halaman login. */
 export function requireLogin(error: unknown): void {
   if (error instanceof ApiError && error.status === 401) {
-    if (typeof window !== "undefined") {
-      goLogin();
-    }
+    handleUnauthorized();
   }
 }

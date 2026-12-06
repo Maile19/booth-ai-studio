@@ -8,7 +8,8 @@ from app.core.config import settings
 from app.db.session import get_db, AsyncSessionLocal
 from app.api.routes.auth import get_current_admin
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
+from app.storage import get_storage
 from app.db.models import (
     AiModelLora,
     CuratedReference,
@@ -231,8 +232,39 @@ async def delete_reference(ref_id: str, db: AsyncSession = Depends(get_db)):
     ref = await db.scalar(select(CuratedReference).where(CuratedReference.id == ref_id))
     if not ref:
         raise HTTPException(status_code=404, detail="Not found")
+
+    storage = get_storage()
+    own_keys = {
+        key
+        for key in (storage.key_from_url(url) for url in (ref.image_url, ref.thumbnail_url))
+        if key
+    }
+    other_rows = (
+        await db.execute(
+            select(CuratedReference.image_url, CuratedReference.thumbnail_url).where(
+                CuratedReference.id != ref_id
+            )
+        )
+    ).all()
+    used_keys = {
+        key
+        for image_url, thumbnail_url in other_rows
+        for key in (storage.key_from_url(image_url), storage.key_from_url(thumbnail_url))
+        if key
+    }
+    removable_keys = [key for key in own_keys if key not in used_keys]
+
+    await db.execute(
+        update(Project).where(Project.reference_id == ref_id).values(reference_id=None)
+    )
     await db.delete(ref)
     await db.commit()
+
+    for key in removable_keys:
+        try:
+            await storage.delete(key)
+        except Exception as exc:
+            logger.warning("gagal menghapus file referensi %s: %s", key, exc)
     return {"ok": True}
 
 # LoRA

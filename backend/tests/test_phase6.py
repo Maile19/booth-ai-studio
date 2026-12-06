@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from app.core.security import create_access_token
 from app.db.models import Project
 from app.main import app
 from app.services.pdf_exporter import (
@@ -17,7 +18,7 @@ from app.services.pdf_exporter import (
 )
 
 client = TestClient(app)
-AUTH = {"Authorization": "Bearer user@booth.ai"}
+AUTH = {"Authorization": f"Bearer {create_access_token('user@booth.ai', 'user')}"}
 
 CREATE_PAYLOAD = {
     "title": "Test Lighting",

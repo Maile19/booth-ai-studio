@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +26,7 @@ from app.services.pdf_exporter import (
     resolve_preview_path,
 )
 from app.db.session import get_db
+from app.storage import get_storage
 from app.schemas.project import (
     ApplyReferencePayload,
     ProjectCreate,
@@ -33,6 +36,16 @@ from app.schemas.project import (
 )
 
 router = APIRouter(prefix="/projects", tags=["projects"])
+logger = logging.getLogger("booth.projects")
+
+
+async def _cleanup_render_files(storage, keys: list[str]) -> None:
+    for key in dict.fromkeys(keys):
+        try:
+            await storage.delete(key)
+        except Exception as exc:
+            logger.warning("gagal menghapus file render %s: %s", key, exc)
+
 
 @router.post("", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
 async def create_project(
@@ -201,6 +214,38 @@ async def update_project(
         placement_count=int(placement_count or 0),
         reference_image_url=None,
     )
+
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_project(
+    project_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> None:
+    project = await db.get(
+        Project,
+        project_id,
+        options=[
+            selectinload(Project.placements),
+            selectinload(Project.render_jobs),
+        ],
+    )
+    if project is None or project.user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project tidak ditemukan")
+
+    storage = get_storage()
+    keys = [
+        key
+        for job in project.render_jobs
+        for url in (job.composite_url, job.mask_url, job.depth_url, job.output_png_url)
+        if url
+        for key in [storage.key_from_url(url)]
+        if key
+    ]
+
+    await db.delete(project)
+    await db.commit()
+
+    await _cleanup_render_files(storage, keys)
 
 @router.get("/{project_id}/export-pdf")
 async def export_pdf(

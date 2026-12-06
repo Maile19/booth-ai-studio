@@ -43,7 +43,7 @@ os.environ.pop("BOOTH_ALLOW_PRIVATE_URLS", None)
 # --- Import app SETELAH env diset -------------------------------------------------
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.core.security import hash_password  # noqa: E402
+from app.core.security import create_access_token, hash_password  # noqa: E402
 from app.db import models  # noqa: F401,E402  (registrasi metadata)
 from app.db.base import Base  # noqa: E402
 from app.db.models import CuratedReference, User, ReferenceCategory, AssetCategory  # noqa: E402
@@ -111,12 +111,12 @@ def client():
 @pytest.fixture
 def auth_headers() -> dict[str, str]:
     """Auth untuk user biasa."""
-    return {"Authorization": "Bearer user@booth.ai"}
+    return {"Authorization": f"Bearer {create_access_token('user@booth.ai', 'user')}"}
 
 @pytest.fixture
 def admin_headers() -> dict[str, str]:
     """Auth untuk admin."""
-    return {"Authorization": "Bearer admin@booth.ai"}
+    return {"Authorization": f"Bearer {create_access_token('admin@booth.ai', 'admin')}"}
 
 
 @pytest.fixture(scope="session")

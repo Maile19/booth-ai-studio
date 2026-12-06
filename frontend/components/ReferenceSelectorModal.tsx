@@ -1,9 +1,17 @@
 /* eslint-disable */
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 
-import { apiGet, apiPostJson, type ProjectDetail } from "@/lib/api";
+import { apiDelete, apiGet, apiPostJson, type ProjectDetail } from "@/lib/api";
 import { LIGHTING_PRESETS } from "@/lib/canvas";
 
 export type ReferenceItem = {
@@ -54,8 +62,10 @@ const LIGHTING_OPTIONS = [
 type Props = {
   projectId: string;
   isOpen: boolean;
+  isAdmin?: boolean;
   onClose: () => void;
   onApplied: (reference: ReferenceItem) => void;
+  onDeleted?: (referenceId: string) => void;
 };
 
 function SkeletonCard() {
@@ -71,7 +81,14 @@ function SkeletonCard() {
   );
 }
 
-export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }: Props) {
+export function ReferenceSelectorModal({
+  projectId,
+  isOpen,
+  isAdmin = false,
+  onClose,
+  onApplied,
+  onDeleted,
+}: Props) {
   const [items, setItems] = useState<ReferenceItem[]>([]);
   const [total, setTotal] = useState(0);
   const [taxonomy, setTaxonomy] = useState<TaxonomyData>({});
@@ -89,7 +106,9 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
 
   const [loading, setLoading] = useState(false);
   const [applyingId, setApplyingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const deleteBusy = useRef<string | null>(null);
 
   const loadTaxonomy = useCallback(async () => {
     setTaxonomyLoading(true);
@@ -144,6 +163,25 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
   useEffect(() => {
     if (isOpen) void loadReferences();
   }, [isOpen, loadReferences]);
+
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onCloseRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isOpen]);
 
   const styleOptions = useMemo(() => {
     const styles = taxonomy.style ?? [];
@@ -209,18 +247,50 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
     }
   }
 
+  async function handleDelete(
+    event: ReactMouseEvent | ReactKeyboardEvent,
+    reference: ReferenceItem,
+  ): Promise<void> {
+    event.preventDefault();
+    event.stopPropagation();
+    if (deleteBusy.current) return;
+    const label = reference.caption_text || reference.id;
+    if (!window.confirm(`Hapus referensi "${label}"? Tindakan ini tidak dapat dibatalkan.`)) {
+      return;
+    }
+    deleteBusy.current = reference.id;
+    setDeletingId(reference.id);
+    setError(null);
+    try {
+      await apiDelete(`/admin/references/${reference.id}`);
+      setItems((prev) => prev.filter((item) => item.id !== reference.id));
+      setTotal((prev) => Math.max(0, prev - 1));
+      onDeleted?.(reference.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal menghapus referensi");
+    } finally {
+      deleteBusy.current = null;
+      setDeletingId(null);
+    }
+  }
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#05050A]/85 p-3 backdrop-blur-xl sm:p-6">
-      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#05050A]/90 shadow-[0_0_120px_rgba(0,240,255,0.12)] backdrop-blur-2xl">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 bg-gradient-to-r from-cyan-400/[0.07] via-transparent to-fuchsia-400/[0.07] px-5 py-4">
+    <div
+      className="fixed inset-0 z-[70] flex h-[100dvh] w-full items-center justify-center bg-[#05050A]/85 p-0 backdrop-blur-xl md:p-4"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="flex h-[100dvh] w-full max-w-none flex-col overflow-hidden border border-white/10 bg-[#05050A]/90 shadow-[0_0_120px_rgba(0,240,255,0.12)] backdrop-blur-2xl md:h-[96dvh] md:max-w-6xl md:rounded-3xl">
+        <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-white/10 bg-gradient-to-r from-cyan-400/[0.07] via-transparent to-fuchsia-400/[0.07] px-3 py-2 md:px-5 md:py-3">
           <div>
             <h3 className="flex items-center gap-2 text-base font-bold text-[#F8FAFC]">
               <span className="h-2 w-2 rounded-full bg-gradient-to-r from-cyan-300 to-fuchsia-400 shadow-[0_0_12px_#00F0FF]" />
               Pilih Referensi
             </h3>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-0.5 text-[10px] text-slate-400 md:mt-1 md:text-xs">
               {taxonomyLoading
                 ? "Memuat taksonomi…"
                 : `${total} referensi kurasi · klik kartu untuk menerapkan ke Base Kanvas`}
@@ -235,7 +305,8 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
           </button>
         </div>
 
-        <div className="flex flex-col gap-3 border-b border-white/10 px-5 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5">
+          <div className="mx-auto flex w-full max-w-2xl flex-col gap-3 border-b border-white/10 pb-4 md:max-w-3xl">
           <div className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {styleOptions.map((option) => (
               <button
@@ -336,15 +407,14 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4">
           {loading ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-4 md:max-w-3xl">
               {Array.from({ length: 8 }).map((_, index) => (
                 <SkeletonCard key={index} />
               ))}
             </div>
           ) : error ? (
-            <div className="flex flex-col items-center gap-3 rounded-2xl border border-red-400/20 bg-red-500/10 px-6 py-14 text-center">
+            <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-3 rounded-2xl border border-red-400/20 bg-red-500/10 px-6 py-14 text-center md:max-w-3xl">
               <p className="text-sm text-red-200">{error}</p>
               <button
                 type="button"
@@ -355,7 +425,7 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
               </button>
             </div>
           ) : items.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+            <div className="mx-auto flex w-full max-w-2xl flex-col items-center justify-center gap-2 py-16 text-center md:max-w-3xl">
               <div className="text-3xl text-slate-600">◇</div>
               <p className="text-sm font-semibold text-slate-200">
                 Tidak ada referensi dengan filter ini
@@ -372,7 +442,7 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-4 md:max-w-3xl">
               {items.map((reference) => {
                 const primarySlug = resolvePrimaryStyle(reference);
                 const primary = styleBySlug[primarySlug];
@@ -392,13 +462,28 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
                     aria-label={`Terapkan referensi ${reference.caption_text || primarySlug}`}
                     className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] text-left transition hover:-translate-y-0.5 hover:border-cyan-300/50 hover:shadow-[0_0_32px_rgba(0,240,255,0.18)] focus:border-cyan-300/70 focus:outline-none disabled:opacity-60"
                   >
-                    <div className="relative aspect-[4/3] overflow-hidden bg-slate-900">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        aria-label={`Hapus referensi ${reference.caption_text || reference.id}`}
+                        disabled={deletingId === reference.id}
+                        onClick={(event) => void handleDelete(event, reference)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            void handleDelete(event, reference);
+                          }
+                        }}
+                        className="absolute right-2 top-2 z-10 rounded-lg border border-white/15 bg-[#05050A]/85 px-2 py-1 text-[10px] font-semibold text-slate-200 backdrop-blur-sm transition hover:border-rose-400/60 hover:text-rose-200 disabled:opacity-50"
+                      >
+                        {deletingId === reference.id ? "…" : "Hapus"}
+                      </button>
+                    )}
+                    <div className="relative aspect-[4/3] overflow-hidden bg-slate-950">
                       <img
                         src={reference.thumbnail_url || reference.image_url}
                         alt={reference.caption_text || primarySlug}
                         loading="lazy"
-                        className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                        className="h-full w-full object-contain transition duration-500 group-hover:scale-105"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#05050A]/85 via-transparent to-transparent" />
                       {applyingId === reference.id && (
@@ -426,7 +511,7 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
                         {reference.caption_text || "Tanpa judul"}
                       </p>
                       <span
-                        className={`mt-auto rounded-full border px-2 py-1 text-center text-[10px] font-bold ${
+                        className={`mt-auto block w-full rounded-full border px-2 py-2 text-center text-[11px] font-bold ${
                           applyingId === reference.id
                             ? "border-cyan-300/40 bg-cyan-400/10 text-cyan-100"
                             : "border-cyan-300/20 bg-cyan-400/10 text-cyan-200 group-hover:border-cyan-200/50 group-hover:bg-cyan-400/20"
@@ -442,7 +527,7 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-5 py-3 text-[11px] text-slate-500">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/10 px-3 py-2 text-[10px] text-slate-500 md:px-5 md:py-3 md:text-[11px]">
           <span>{loading ? "Memuat…" : `${items.length} dari ${total} referensi`}</span>
           <span className="font-mono text-[10px] uppercase tracking-wider text-slate-600">
             Material You · Neon

@@ -124,6 +124,9 @@ class Settings(BaseSettings):
     ai_render_force_mock: bool = False
     webhook_hmac_secret: str = "default_secret_for_dev_only"
 
+    jwt_secret: str = "change-me-to-32-random-bytes-hex"
+    access_token_ttl_seconds: int = 30 * 24 * 3600
+
     @field_validator("ai_render_force_mock", mode="before")
     @classmethod
     def _normalize_force_mock(cls, value: Any) -> bool:

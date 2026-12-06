@@ -3,6 +3,24 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
+function resolvePostLoginPath(search: string): string {
+  const params = new URLSearchParams(search);
+  const raw = params.get("next") ?? params.get("redirect");
+  if (!raw) return "/";
+  const target = raw.trim();
+  if (
+    !target.startsWith("/") ||
+    target.startsWith("//") ||
+    target.startsWith("/\\") ||
+    target === "/login" ||
+    target.startsWith("/login?") ||
+    target.startsWith("/login/")
+  ) {
+    return "/";
+  }
+  return target;
+}
+
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -16,8 +34,8 @@ export default function LoginPage() {
     if (res.ok) {
         const data = await res.json();
         localStorage.setItem("token", data.access_token);
-        document.cookie = `token=${encodeURIComponent(data.access_token)}; path=/; SameSite=Lax${window.location.protocol === "https:" ? "; Secure" : ""}`;
-        router.push("/admin");
+        router.push(resolvePostLoginPath(window.location.search));
+        router.refresh();
     } else {
         alert("Login failed");
     }

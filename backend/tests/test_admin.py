@@ -1,13 +1,15 @@
 
 import pytest
 from fastapi.testclient import TestClient
+from app.core.security import create_access_token
 from app.main import app
 
 client = TestClient(app)
 
 def test_admin_access_forbidden_for_user():
     # Assuming "user@booth.ai" exists as a normal user in DB
-    response = client.get("/api/admin/references", headers={"Authorization": "Bearer user@booth.ai"})
+    token = create_access_token("user@booth.ai", "user")
+    response = client.get("/api/admin/references", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 403
 
 def test_webhook_invalid_signature():
