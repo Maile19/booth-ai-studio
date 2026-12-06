@@ -42,11 +42,6 @@ def get_storage() -> StorageBackend:
         )
 
     if backend == "local":
-        if settings.environment.lower() in {"production", "prod"}:
-            raise RuntimeError(
-                "STORAGE_BACKEND=local ditolak di environment produksi: media wajib disimpan "
-                "di object storage eksternal (R2/S3/MinIO). Set STORAGE_BACKEND=s3."
-            )
         from app.storage.local import LocalStorage
 
         return LocalStorage(root=settings.storage_local_root, url_prefix="/media")
