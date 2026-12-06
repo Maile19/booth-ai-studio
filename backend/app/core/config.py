@@ -18,12 +18,15 @@ logger = logging.getLogger("booth.config")
 # variabel infrastruktur (DATABASE_URL, STORAGE_*, ENVIRONMENT, S3_*) yang tetap kepemilikan
 # deployment/systemd — hanya URL & key layanan eksternal yang dimuat, dan hanya bila
 # variabelnya belum ada di environment proses.
-_EXTRA_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"  # backend/.env
+_EXTRA_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"  # backend/.env
 _EXTERNAL_SERVICE_ENV_KEYS = (
     "GPU_RENDER_API_URL",
     "GPU_RENDER_API_KEY",
     "LORA_TRAINING_API_URL",
     "LORA_TRAINING_API_KEY",
+    "VISION_GATEWAY_URL",
+    "VISION_GATEWAY_API_KEY",
+    "VISION_GATEWAY_MODEL",
 )
 
 
@@ -89,6 +92,21 @@ class Settings(BaseSettings):
     # External AI services — hanya endpoint, tidak ada model di VPS ini.
     # Dua nama env didukung: GPU_RENDER_* (backend/.env, sumber utama) dan
     # AI_RENDER_* (root .env, lama) — GPU_ diutamakan bila keduanya terisi.
+    # Gateway Vision untuk asset/reference classifier: default ke 9Router lokal
+    # (OpenAI-compatible, model "geminis") supaya klasifikasi otomatis jalan
+    # out-of-the-box. Timpa dengan ASSET_CLASSIFY_API_URL / VISION_GATEWAY_URL.
+    default_vision_gateway_url: str = "http://127.0.0.1:8080/v1/chat/completions"
+    default_vision_gateway_model: str = "geminis"
+
+    asset_classify_api_url: str | None = None
+    asset_classify_api_key: str | None = None
+    asset_classify_model: str = "geminis"
+    asset_classify_auto_fallback: bool = True
+    vision_gateway_url: str = "http://127.0.0.1:8080/v1/chat/completions"
+    vision_gateway_api_key: str | None = None
+    vision_gateway_model: str = "geminis"
+    vision_timeout_seconds: float = 8.0
+
     bg_removal_api_url: str | None = None
     bg_removal_api_key: str | None = None
     gpu_render_api_url: str | None = Field(
@@ -118,6 +136,8 @@ class Settings(BaseSettings):
         "bg_removal_api_url",
         "gpu_render_api_url",
         "lora_training_api_url",
+        "asset_classify_api_url",
+        "vision_gateway_url",
         mode="before",
     )
     @classmethod

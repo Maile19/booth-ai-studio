@@ -74,7 +74,7 @@ class AssetRead(BaseModel):
 
     id: str
     name: str
-    category: AssetCategory
+    category: str
     original_url: str
     nobg_png_url: str | None
     dim_length_cm: float
@@ -82,6 +82,9 @@ class AssetRead(BaseModel):
     dim_height_cm: float
     estimated_unit_price: int
     created_at: datetime
+    category_slug: str | None = None
+    placement_zone: str | None = None
+    auto_classified: bool = False
 
 
 class AssetUploadResult(AssetRead):

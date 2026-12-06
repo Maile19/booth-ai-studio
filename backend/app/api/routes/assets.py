@@ -13,13 +13,13 @@ from app.db.session import get_db
 from app.schemas.asset import (
     MAX_UNIT_PRICE,
     MAX_UPLOAD_BYTES,
-    AssetCategory,
     AssetRead,
     AssetUploadResult,
     ImageValidationError,
     sniff_image,
 )
 from app.services.bg_removal import remove_background
+from app.services.asset_classifier import classify_uploaded_asset
 from app.storage import get_storage
 
 logger = logging.getLogger(__name__)
@@ -39,22 +39,38 @@ async def list_assets(
 
 
 async def _cleanup(storage, keys: list[str]) -> None:
-    """Hapus objek yang sudah tersimpan ketika langkah berikutnya gagal (anti-orphan)."""
     for key in keys:
         try:
             await storage.delete(key)
-        except Exception as exc:  # noqa: BLE001 - pembersihan tidak boleh menutupi error asli
+        except Exception as exc:
             logger.warning("gagal menghapus objek storage %s: %s", key, exc)
+
+
+@router.post("/auto-classify")
+async def auto_classify_asset(
+    file: UploadFile = File(...),
+    name_hint: str | None = Form(None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="File kosong")
+    
+    classification = await classify_uploaded_asset(data, file.filename or "upload.jpg", name_hint, db)
+    return classification
 
 
 @router.post("", response_model=AssetUploadResult, status_code=status.HTTP_201_CREATED)
 async def upload_asset(
     file: UploadFile = File(..., description="Foto barang (jpg/png/webp, maks 10 MB)"),
     name: str = Form(..., min_length=1, max_length=120),
-    category: AssetCategory = Form(...),
-    dim_length_cm: float = Form(..., gt=0, le=3000),
-    dim_width_cm: float = Form(..., gt=0, le=3000),
-    dim_height_cm: float = Form(..., gt=0, le=3000),
+    category: str = Form("other"),
+    category_slug: str | None = Form(None),
+    placement_zone: str | None = Form(None),
+    dim_length_cm: float | None = Form(None, gt=0, le=3000),
+    dim_width_cm: float | None = Form(None, gt=0, le=3000),
+    dim_height_cm: float | None = Form(None, gt=0, le=3000),
     estimated_unit_price: int = Form(0, ge=0, le=MAX_UNIT_PRICE),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -79,7 +95,6 @@ async def upload_asset(
             detail="Ukuran file melebihi 10 MB",
         )
 
-    # Deteksi dari ISI file: header Content-Type kiriman klien tidak dipercaya.
     try:
         content_type, ext, px_w, px_h = sniff_image(data)
     except ImageValidationError as exc:
@@ -88,11 +103,22 @@ async def upload_asset(
             detail=str(exc),
         ) from exc
 
-    if declared and declared != content_type:
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"Tipe file tidak cocok dengan isinya (dikirim {declared}, isi {content_type})",
-        )
+    # Auto classify if missing or auto
+    auto_classified_flag = False
+    if not category_slug or category_slug == "auto":
+        classified = await classify_uploaded_asset(data, file.filename or "upload.jpg", clean_name, db)
+        category_slug = classified["category_slug"]
+        placement_zone = placement_zone or classified["placement_zone"]
+        # Klasifier mengembalikan estimated_width/depth/height (cm). Petakan ke
+        # dimensi aset: panjang ≈ lebar (dari depan), lebar ≈ kedalaman, tinggi.
+        dim_width_cm = dim_width_cm or classified["estimated_width_cm"]
+        dim_length_cm = dim_length_cm or classified["estimated_depth_cm"]
+        dim_height_cm = dim_height_cm or classified["estimated_height_cm"]
+        auto_classified_flag = True
+
+    dim_length_cm = dim_length_cm or 50.0
+    dim_width_cm = dim_width_cm or 50.0
+    dim_height_cm = dim_height_cm or 80.0
 
     storage = get_storage()
     saved_keys: list[str] = []
@@ -112,6 +138,9 @@ async def upload_asset(
             user_id=user.id,
             name=clean_name,
             category=category,
+            category_slug=category_slug,
+            placement_zone=placement_zone,
+            auto_classified=auto_classified_flag,
             original_url=original_url,
             nobg_png_url=nobg_url,
             dim_length_cm=dim_length_cm,
@@ -134,11 +163,36 @@ async def upload_asset(
 
     return AssetUploadResult(
         **AssetRead.model_validate(asset).model_dump(),
-        bg_removal_status=bg.status,  # type: ignore[arg-type]
+        bg_removal_status=bg.status,
         bg_removal_reason=bg.reason,
         pixel_width=px_w,
         pixel_height=px_h,
     )
+
+
+@router.patch("/{asset_id}", response_model=AssetRead)
+async def update_asset(
+    asset_id: str,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    asset = await db.get(UserAsset, asset_id)
+    if asset is None or asset.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Aset tidak ditemukan")
+    
+    if "category_slug" in payload:
+        asset.category_slug = payload["category_slug"]
+    if "placement_zone" in payload:
+        asset.placement_zone = payload["placement_zone"]
+    if "name" in payload:
+        asset.name = payload["name"]
+    if "estimated_unit_price" in payload:
+        asset.estimated_unit_price = payload["estimated_unit_price"]
+
+    await db.commit()
+    await db.refresh(asset)
+    return asset
 
 
 @router.delete("/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -155,7 +209,6 @@ async def delete_asset(
     await db.delete(asset)
     await db.commit()
 
-    # Baris DB sudah hilang; objek storage dibersihkan best-effort agar tidak jadi orphan.
     storage = get_storage()
     keys = [k for k in (storage.key_from_url(u) for u in urls if u) if k]
     await _cleanup(storage, keys)
