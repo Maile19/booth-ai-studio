@@ -13,6 +13,10 @@ from app.db.session import AsyncSessionLocal, get_db
 from app.schemas.ai import PromptEnhanceRequest, PromptEnhanceResponse, RenderAcceptedResponse, RenderJobRead
 from app.services.ai_enhancer import build_design_context, get_prompt_enhancer
 from app.services.ai_renderer import RenderResult, get_render_adapter
+from dataclasses import replace
+
+from app.services.ai_enhancer import merge_enhanced_prompt
+from app.services.spatial_prompt_compiler import compile_spatial_prompt, normalize_preservation
 from app.storage import get_storage
 
 logger = logging.getLogger("booth.ai_routes")
@@ -29,10 +33,56 @@ async def enhance_prompt(
     if payload.project_id and context is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project tidak ditemukan")
 
+    # Spatial Prompt Compiler: base ground truth dari DB (reference DNA, manifest
+    # 2D, lighting sliders, strict preservation) sebelum refinement LLM opsional.
+    compiled = None
+    if payload.project_id:
+        try:
+            compiled = await compile_spatial_prompt(
+                db,
+                payload.project_id,
+                reference_id=payload.reference_id,
+                user_prompt=payload.prompt_raw,
+                lighting_preset=payload.lighting_preset,
+                lighting_intensity=payload.lighting_intensity,
+                lighting_warmth=payload.lighting_warmth,
+                lighting_ambience=payload.lighting_ambience,
+                strict_preservation=payload.strict_preservation,
+            )
+        except Exception:  # noqa: BLE001 - jangan rock-down endpoint enhance
+            logger.exception(
+                "Spatial compiler gagal | project=%s | melanjutkan tanpa base spatial",
+                payload.project_id,
+            )
+            compiled = None
+
+    effective_preset = (
+        payload.lighting_preset
+        or (context.lighting_preset if context else None)
+        or "expo_bright"
+    )
     enhancer = get_prompt_enhancer()
     result = await enhancer.enhance(
-        payload.prompt_raw, payload.lighting_preset, context=context
+        payload.prompt_raw,
+        effective_preset,
+        context=context,
+        base_prompt=compiled.context_block if compiled else None,
     )
+
+    # Route-level merge guard: enhancer (LLM atau stub) boleh meringkas dan
+    # menghapus blok ground truth (reference DNA + manifest spatial + lighting +
+    # strict preservation) maupun subjek klien. `merge_enhanced_prompt` memastikan
+    # keduanya selalu hadir apa adanya di output final — "user edits are NEVER
+    # discarded".
+    base_prompt = compiled.context_block if compiled else None
+    merged_prompt = merge_enhanced_prompt(
+        result.prompt_enhanced,
+        base_prompt=base_prompt,
+        subject=payload.prompt_raw,
+        extra_prompt=None,
+    )
+    if merged_prompt != result.prompt_enhanced:
+        result = replace(result, prompt_enhanced=merged_prompt)
 
     if result.fallback_reason:
         logger.warning(
@@ -41,8 +91,9 @@ async def enhance_prompt(
         )
     else:
         logger.info(
-            "Enhance prompt ok | provider=%s | mode=%s | project=%s",
+            "Enhance prompt ok | provider=%s | mode=%s | project=%s | zones=%s",
             result.provider, result.mode, payload.project_id,
+            ",".join(compiled.zones_used) if compiled else "none",
         )
 
     return PromptEnhanceResponse(
@@ -52,6 +103,9 @@ async def enhance_prompt(
         provider=result.provider,
         fallback_reason=result.fallback_reason,
         context_brief=result.context_brief or None,
+        compiled_summary=compiled.compiled_summary if compiled else None,
+        zones_used=list(compiled.zones_used) if compiled else [],
+        reference_applied=compiled.reference_applied if compiled else False,
     )
 
 
@@ -126,6 +180,12 @@ async def trigger_render(
     strictness_level: float = Form(0.85),
     lighting_preset: str = Form("expo_bright"),
     lora_id: str | None = Form(None),
+    # Overrides Spatial Prompt Compiler (tahap 4 final).
+    reference_id: str | None = Form(None, max_length=36),
+    lighting_intensity: float | None = Form(None, ge=0.0, le=2.0),
+    lighting_warmth: float | None = Form(None, ge=0.0, le=1.0),
+    lighting_ambience: float | None = Form(None, ge=0.0, le=1.0),
+    strict_preservation: float | None = Form(None, ge=0.0, le=100.0),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> RenderAcceptedResponse:
@@ -137,9 +197,50 @@ async def trigger_render(
     mask_bytes = await protection_mask.read() if protection_mask else None
     layout_bytes = await layout_guide.read() if layout_guide else None
 
+    # Normalisasi preservation: client boleh mengirim 0-100 atau fraksi 0-1.
+    # strictness_level yang dikirim ke provider selalu 0-1 agar kontrak Replicate
+    # dan watermark mock tidak berubah.
+    if strict_preservation is None:
+        strict_preservation = round(float(strictness_level) * 100.0, 4)
+    strict_pct = normalize_preservation(strict_preservation, default=85)
+    strictness_level = round(strict_pct / 100.0, 4)
+
+    # Spatial Prompt Compiler: prompt final menggabungkan reference DNA, manifest
+    # posisi/nilai fisik kanvas, lighting slider, dan strict preservation. Teks
+    # klien (prompt_raw + prompt_enhanced) selalu disisipkan verbatim.
+    job_id = str(uuid.uuid4())
+    prompt_for_render = (prompt_enhanced or "").strip()
+    try:
+        compiled = await compile_spatial_prompt(
+            db,
+            project_id,
+            reference_id=reference_id or project.reference_id,
+            user_prompt=prompt_raw,
+            client_refined_prompt=prompt_for_render or None,
+            lighting_preset=lighting_preset,
+            lighting_intensity=lighting_intensity,
+            lighting_warmth=lighting_warmth,
+            lighting_ambience=lighting_ambience,
+            strict_preservation=strict_pct,
+        )
+        prompt_for_render = compiled.prompt
+        logger.info(
+            "Spatial compile ok | project=%s | job=%s | placements=%d | zones=%s | ref=%s",
+            project_id,
+            job_id,
+            compiled.placement_count,
+            ",".join(compiled.zones_used) or "none",
+            compiled.reference_id or "none",
+        )
+    except Exception:  # noqa: BLE001 - jangan rock-down endpoint render
+        logger.exception(
+            "Spatial compiler gagal di render | project=%s | memakai prompt klien",
+            project_id,
+        )
+        prompt_for_render = prompt_for_render or prompt_raw
+
     # Save initial input maps to storage
     storage = get_storage()
-    job_id = str(uuid.uuid4())
     comp_key = f"renders/{job_id}/composite.png"
     comp_url = await storage.save(comp_key, composite_bytes, "image/png")
 
@@ -157,7 +258,7 @@ async def trigger_render(
         id=job_id,
         project_id=project.id,
         prompt_raw=prompt_raw,
-        prompt_hermes_enhanced=prompt_enhanced,
+        prompt_hermes_enhanced=prompt_for_render,
         lora_id=lora_id,
         strictness_level=strictness_level,
         composite_url=comp_url,
@@ -176,7 +277,7 @@ async def trigger_render(
         mask_bytes=mask_bytes,
         layout_bytes=layout_bytes,
         prompt_raw=prompt_raw,
-        prompt_enhanced=prompt_enhanced,
+        prompt_enhanced=prompt_for_render,
         lighting_preset=lighting_preset,
         strictness_level=strictness_level,
     )

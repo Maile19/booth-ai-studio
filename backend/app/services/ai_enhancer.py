@@ -139,8 +139,58 @@ class PromptEnhancer(ABC):
         prompt_raw: str,
         lighting_preset: str = "expo_bright",
         context: DesignContext | None = None,
+        *,
+        base_prompt: str | None = None,
+        extra_prompt: str | None = None,
     ) -> EnhanceResult:
-        """Kembalikan EnhanceResult (prompt, negative, mode, provider, fallback_reason)."""
+        """Kembalikan EnhanceResult (prompt, negative, mode, provider, fallback_reason).
+
+        ``base_prompt`` adalah blok ground truth dari Spatial Prompt Compiler
+        (reference DNA + spatial manifest + lighting + strict preservation).
+        ``extra_prompt`` adalah arah refinement tambahan dari klien. Keduanya
+        wajib tetap muncul di output final; LLM tidak boleh membuang konteks.
+        """
+
+
+def _normalize_space(text: str) -> str:
+    return " ".join((text or "").split())
+
+
+def merge_enhanced_prompt(
+    llm_prompt: str,
+    *,
+    base_prompt: str | None,
+    subject: str,
+    extra_prompt: str | None,
+) -> str:
+    """Jaga agar base context dan teks klien tidak pernah terbuang oleh LLM.
+
+    Bila LLM hanya meringkas, blok ground truth dan subjek klien disisipkan
+    ulang apa adanya. Ini menjamin "user edits are NEVER discarded".
+    """
+    cleaned = (llm_prompt or "").strip()
+    if not cleaned:
+        raise ValueError("respons LLM kosong")
+
+    missing: list[str] = []
+    normalized_cleaned = _normalize_space(cleaned)
+
+    if base_prompt and _normalize_space(base_prompt) and _normalize_space(base_prompt) not in normalized_cleaned:
+        missing.append(base_prompt.strip())
+    if subject and _normalize_space(subject) not in normalized_cleaned:
+        missing.append(f"CLIENT SUBJECT (preserve verbatim):\n{subject.strip()}")
+    if (
+        extra_prompt
+        and _normalize_space(extra_prompt)
+        and _normalize_space(extra_prompt) != _normalize_space(subject)
+        and _normalize_space(extra_prompt) not in normalized_cleaned
+    ):
+        missing.append(f"CLIENT REFINED DIRECTION (preserve verbatim):\n{extra_prompt.strip()}")
+
+    if not missing:
+        return cleaned
+    separator = "" if cleaned.endswith("\n\n") else "\n\n"
+    return cleaned + separator + "\n\n".join(missing)
 
 
 class MockPromptEnhancer(PromptEnhancer):
@@ -153,24 +203,45 @@ class MockPromptEnhancer(PromptEnhancer):
         prompt_raw: str,
         lighting_preset: str | None = "expo_bright",
         context: DesignContext | None = None,
+        *,
+        base_prompt: str | None = None,
+        extra_prompt: str | None = None,
     ) -> EnhanceResult:
         effective_preset = lighting_preset or (context.lighting_preset if context else None) or "expo_bright"
         preset_detail = PRESET_PROMPTS.get(effective_preset, PRESET_PROMPTS["expo_bright"])
         brief = context.brief() if context else ""
         brief_clause = f" design brief: {brief};" if brief else ""
+        subject = (prompt_raw or "").strip()
+
+        sections: list[str] = []
+        if base_prompt and base_prompt.strip():
+            sections.append(base_prompt.strip())
 
         enhanced = (
-            f"Photorealistic 8K render of {prompt_raw.strip()}, "
+            f"Photorealistic 8K render of {subject}, "
             f"professional booth architecture, {preset_detail},{brief_clause} "
             "ultra-detailed textures, 35mm lens, architectural digest featured, flawless composition"
         )
+        refined = (extra_prompt or "").strip()
+        if refined and refined != subject:
+            enhanced += (
+                "\n\nClient refined direction (preserve verbatim): "
+                f"{refined}"
+            )
+        sections.append(enhanced)
+
         negative = (
             "blurry, low quality, distorted geometry, oversaturated, noisy, watermark, "
             "extra limbs, out of focus, bad proportions, draft, inconsistent booth scale"
         )
-        logger.debug("mock enhance | preset=%s | brief=%d chars", lighting_preset, len(brief))
+        logger.debug(
+            "mock enhance | preset=%s | brief=%d chars | base=%s",
+            lighting_preset,
+            len(brief),
+            bool(base_prompt),
+        )
         return EnhanceResult(
-            prompt_enhanced=" ".join(enhanced.split()),
+            prompt_enhanced="\n\n".join(sections),
             negative_prompt=negative,
             mode="mock",
             provider=self.provider_name,
@@ -192,15 +263,23 @@ class ExternalHTTPPromptEnhancer(PromptEnhancer):
         self.model = model
         self._fallback = MockPromptEnhancer()
 
-    def _system_message(self, brief: str) -> str:
+    def _system_message(self, brief: str, base_prompt: str | None) -> str:
         constraints = (
             f" Konteks desain yang wajib dipertahankan: {brief}." if brief else ""
+        )
+        base_rule = (
+            " BASE CONTEXT di bawah adalah ground truth: pertahankan SETIAP aset, zona "
+            "placement, dimensi fisik, cue spatial, lighting, dan aturan strict preservation "
+            "secara eksplisit. Jangan meringkas, jangan menghapus item."
+            if base_prompt
+            else ""
         )
         return (
             "You are the Prompt Enhancer for Virtual Exhibition Booths. "
             "Tulis ulang prompt menjadi satu paragraf visual yang konkret (material, lighting, "
             "composition, detail arsitektur) tanpa mengubah maksud klien, dan pertahankan "
-            f"spesifikasi booth dari konteks.{constraints} "
+            f"spesifikasi booth dari konteks.{constraints}{base_rule} "
+            "Subjek klien harus tetap muncul apa adanya. "
             "Respons JSON saja: {'prompt_enhanced': '...', 'negative_prompt': '...'}"
         )
 
@@ -209,26 +288,50 @@ class ExternalHTTPPromptEnhancer(PromptEnhancer):
         prompt_raw: str,
         lighting_preset: str = "expo_bright",
         context: DesignContext | None = None,
+        *,
+        base_prompt: str | None = None,
+        extra_prompt: str | None = None,
     ) -> EnhanceResult:
         if not self.api_url or not self.api_key:
-            return await self._fallback.enhance(prompt_raw, lighting_preset, context)
+            return await self._fallback.enhance(
+                prompt_raw,
+                lighting_preset,
+                context,
+                base_prompt=base_prompt,
+                extra_prompt=extra_prompt,
+            )
 
         brief = context.brief() if context else ""
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
+        context_parts: list[str] = []
+        if base_prompt and base_prompt.strip():
+            context_parts.append(
+                "BASE CONTEXT (preserve every item and constraint):\n"
+                f"{base_prompt.strip()}"
+            )
+        context_parts.append(f"CLIENT SUBJECT (preserve verbatim):\n{prompt_raw.strip()}")
+        if (
+            extra_prompt
+            and extra_prompt.strip()
+            and extra_prompt.strip() != prompt_raw.strip()
+        ):
+            context_parts.append(
+                "CLIENT REFINED DIRECTION (preserve verbatim):\n"
+                f"{extra_prompt.strip()}"
+            )
+        context_parts.append(f"Refine into one visual paragraph. Lighting: {lighting_preset}.")
+
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": self._system_message(brief)},
-                {
-                    "role": "user",
-                    "content": f"Enhance this booth prompt: {prompt_raw} with lighting: {lighting_preset}",
-                },
+                {"role": "system", "content": self._system_message(brief, base_prompt)},
+                {"role": "user", "content": "\n\n".join(context_parts)},
             ],
             "temperature": 0.4,
-            "max_tokens": 450,
+            "max_tokens": 900,
         }
 
         try:
@@ -241,7 +344,13 @@ class ExternalHTTPPromptEnhancer(PromptEnhancer):
                         httpx.URL(self.api_url).host,
                         res.text[:300],
                     )
-                    return await self._fallback.enhance(prompt_raw, lighting_preset, context)
+                    return await self._fallback.enhance(
+                        prompt_raw,
+                        lighting_preset,
+                        context,
+                        base_prompt=base_prompt,
+                        extra_prompt=extra_prompt,
+                    )
 
                 content = res.json()["choices"][0]["message"]["content"]
                 parsed = self._parse_json_content(content)
@@ -249,7 +358,19 @@ class ExternalHTTPPromptEnhancer(PromptEnhancer):
                 if not enhanced:
                     raise ValueError("respons LLM tidak memuat prompt_enhanced")
                 negative = str(parsed.get("negative_prompt") or "blurry, low quality, distorted")
-                logger.info("LLM enhancement berhasil | model=%s | brief=%d chars", self.model, len(brief))
+                # Wajib: base context + teks klien tidak pernah hilang walau LLM meringkas.
+                enhanced = merge_enhanced_prompt(
+                    enhanced,
+                    base_prompt=base_prompt,
+                    subject=prompt_raw,
+                    extra_prompt=extra_prompt,
+                )
+                logger.info(
+                    "LLM enhancement berhasil | model=%s | brief=%d chars | base=%s",
+                    self.model,
+                    len(brief),
+                    bool(base_prompt),
+                )
                 return EnhanceResult(
                     prompt_enhanced=enhanced,
                     negative_prompt=negative,
@@ -264,7 +385,13 @@ class ExternalHTTPPromptEnhancer(PromptEnhancer):
                 str(exc)[:300],
                 httpx.URL(self.api_url).host if self.api_url else "unknown",
             )
-            result = await self._fallback.enhance(prompt_raw, lighting_preset, context)
+            result = await self._fallback.enhance(
+                prompt_raw,
+                lighting_preset,
+                context,
+                base_prompt=base_prompt,
+                extra_prompt=extra_prompt,
+            )
             return EnhanceResult(
                 prompt_enhanced=result.prompt_enhanced,
                 negative_prompt=result.negative_prompt,

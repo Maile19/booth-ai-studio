@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,6 +14,17 @@ class PromptEnhanceRequest(BaseModel):
     prompt_raw: str = Field(min_length=1, max_length=1000, description="Prompt mentah pengguna")
     lighting_preset: str | None = Field(default=None, max_length=50, description="Bila kosong, pakai preset aktif dari proyek")
     lora_id: str | None = Field(default=None, max_length=36)
+    # Overrides opsional untuk Spatial Prompt Compiler (tahap 4 final).
+    reference_id: str | None = Field(default=None, max_length=36)
+    lighting_intensity: float | None = Field(default=None, ge=0.0, le=2.0)
+    lighting_warmth: float | None = Field(default=None, ge=0.0, le=1.0)
+    lighting_ambience: float | None = Field(default=None, ge=0.0, le=1.0)
+    strict_preservation: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=100.0,
+        description="Tingkat perlindungan objek 0-100 (bila <= 1 dianggap fraksi)",
+    )
 
 
 class PromptEnhanceResponse(BaseModel):
@@ -25,6 +36,10 @@ class PromptEnhanceResponse(BaseModel):
     provider: str = "mock"
     fallback_reason: str | None = None
     context_brief: str | None = None
+    # Metadata Spatial Prompt Compiler (opsional; field lama tidak berubah).
+    compiled_summary: dict[str, Any] | None = None
+    zones_used: list[str] = Field(default_factory=list)
+    reference_applied: bool = False
 
 
 class RenderJobRead(BaseModel):
