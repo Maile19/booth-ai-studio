@@ -75,7 +75,9 @@ export default function AssetUploadForm({ onUploaded }: Props) {
   }, []);
 
   useEffect(() => {
-    void loadCategories();
+    (async () => {
+      await loadCategories();
+    })();
   }, [loadCategories]);
 
   const dimsComplete = [dims.l, dims.w, dims.h].every((v) => Number(v) > 0);
@@ -130,7 +132,26 @@ export default function AssetUploadForm({ onUploaded }: Props) {
     setClassifying(false);
   }, []);
 
-  function pickFile(f: File | null) {
+  const [isRemovingBg, setIsRemovingBg] = useState(false);
+  const [bgProgress, setBgProgress] = useState(0);
+
+  const processFileWithBg = useCallback(async (file: File) => {
+    try {
+      setIsRemovingBg(true);
+      setBgProgress(0);
+      const { removeBackground } = await import("@/lib/bgRemoval");
+      const processedBlob = await removeBackground(file, setBgProgress);
+      return new File([processedBlob], file.name.replace(/\.[^.]+$/, "") + ".png", { type: "image/png" });
+    } catch (e) {
+      console.warn("BG removal failed, falling back:", e);
+      return file;
+    } finally {
+      setIsRemovingBg(false);
+      setBgProgress(0);
+    }
+  }, []);
+
+  async function pickFile(f: File | null) {
     setError(null);
     setResult(null);
     setClassifyNote(null);
@@ -145,12 +166,16 @@ export default function AssetUploadForm({ onUploaded }: Props) {
       setError(`Ukuran ${(f.size / 1024 / 1024).toFixed(1)} MB melebihi batas 10 MB.`);
       return;
     }
-    const derivedName = name.trim() ? name : f.name.replace(/\.[^.]+$/, "");
-    setFile(f);
+
+    // In-browser removal
+    const processed = await processFileWithBg(f);
+    
+    const derivedName = name.trim() ? name : processed.name.replace(/\.[^.]+$/, "");
+    setFile(processed);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(URL.createObjectURL(f));
+    setPreviewUrl(URL.createObjectURL(processed));
     if (!name) setName(derivedName);
-    void classify(f, derivedName);
+    void classify(processed, derivedName);
   }
 
   function clearFile() {
@@ -328,13 +353,23 @@ export default function AssetUploadForm({ onUploaded }: Props) {
         </label>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isRemovingBg && (
+            <div className="flex flex-col gap-1 w-full max-w-[200px]">
+              <span className="text-[10px] text-sky-300">
+                {bgProgress < 100 ? `Menghapus background (${bgProgress}%)...` : "Finalisasi..."}
+              </span>
+              <div className="h-1 w-full bg-slate-800 rounded-full overflow-hidden">
+                <div className="h-full bg-sky-500 transition-all duration-300" style={{ width: `${bgProgress}%` }} />
+              </div>
+            </div>
+          )}
           {classifying && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/25 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-medium text-cyan-200">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-300 shadow-[0_0_8px_#00F0FF]" />
               Mendeteksi kategori AI...
             </span>
           )}
-          {autoDetected && !classifying && (
+          {autoDetected && !classifying && !isRemovingBg && (
             <span className="rounded-full border border-fuchsia-300/25 bg-fuchsia-400/10 px-2 py-0.5 text-[10px] font-medium text-fuchsia-200">
               Terdeteksi AI
             </span>
@@ -343,7 +378,7 @@ export default function AssetUploadForm({ onUploaded }: Props) {
         </div>
 
         <p className="text-[11px] leading-relaxed text-slate-500">
-          Background dihapus oleh API eksternal (BiRefNet/RMBG), bukan model lokal di VPS.
+          Background dihapus secara otomatis di browser menggunakan AI.
         </p>
       </div>
 
