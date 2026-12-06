@@ -1,8 +1,10 @@
 /* eslint-disable */
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
 import { apiGet, apiPostJson, type ProjectDetail } from "@/lib/api";
+import { LIGHTING_PRESETS } from "@/lib/canvas";
 
 export type ReferenceItem = {
   id: string;
@@ -15,63 +17,190 @@ export type ReferenceItem = {
   resolution: string;
   caption_text: string;
   status: string;
+  category_slugs?: string[];
+  primary_style_slug?: string | null;
+  lighting_profile?: string | null;
+  prompt_blueprint?: string | null;
+  quality_score?: number | null;
 };
+
+type TaxonomyCategory = {
+  id: number;
+  slug: string;
+  name: string;
+  name_id: string;
+  description?: string | null;
+  approved_count: number;
+};
+
+type TaxonomyData = Partial<
+  Record<"style" | "layout" | "structure" | "industry" | "size", TaxonomyCategory[]>
+>;
+
+type DimensionKey = "layout" | "structure" | "industry" | "size";
+
+const DIMENSION_FILTERS: { key: DimensionKey; label: string; param: string }[] = [
+  { key: "layout", label: "Layout", param: "layout" },
+  { key: "structure", label: "Struktur", param: "structure" },
+  { key: "industry", label: "Industri", param: "industry" },
+  { key: "size", label: "Ukuran", param: "size" },
+];
+
+const LIGHTING_OPTIONS = [
+  { value: "", label: "Semua pencahayaan" },
+  ...LIGHTING_PRESETS.map((preset) => ({ value: preset.value, label: preset.label })),
+];
 
 type Props = {
   projectId: string;
   isOpen: boolean;
   onClose: () => void;
-  onApplied: (referenceImageUrl: string) => void;
+  onApplied: (reference: ReferenceItem) => void;
 };
 
-const CATEGORY_TABS = [
-  { value: "", label: "Semua Kategori (60)" },
-  { value: "tech-minimalist", label: "Tech Minimalist" },
-  { value: "fnb-industrial", label: "F&B Industrial" },
-  { value: "luxury-cosmetic", label: "Luxury Cosmetic" },
-  { value: "automotive", label: "Automotive" },
-];
+function SkeletonCard() {
+  return (
+    <div className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.02]">
+      <div className="aspect-[4/3] animate-pulse bg-white/[0.04]" />
+      <div className="space-y-2 p-3">
+        <div className="h-3 w-1/3 animate-pulse rounded-full bg-white/[0.06]" />
+        <div className="h-3 w-full animate-pulse rounded bg-white/[0.05]" />
+        <div className="h-3 w-2/3 animate-pulse rounded bg-white/[0.05]" />
+      </div>
+    </div>
+  );
+}
 
 export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }: Props) {
   const [items, setItems] = useState<ReferenceItem[]>([]);
-  const [category, setCategory] = useState("");
+  const [total, setTotal] = useState(0);
+  const [taxonomy, setTaxonomy] = useState<TaxonomyData>({});
+  const [taxonomyLoading, setTaxonomyLoading] = useState(true);
+  const [taxonomyError, setTaxonomyError] = useState<string | null>(null);
+
+  const [style, setStyle] = useState("");
+  const [layout, setLayout] = useState("");
+  const [structure, setStructure] = useState("");
+  const [industry, setIndustry] = useState("");
+  const [size, setSize] = useState("");
+  const [lightingProfile, setLightingProfile] = useState("");
+  const [qInput, setQInput] = useState("");
   const [q, setQ] = useState("");
+
   const [loading, setLoading] = useState(false);
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const loadTaxonomy = useCallback(async () => {
+    setTaxonomyLoading(true);
+    setTaxonomyError(null);
+    try {
+      const data = await apiGet<TaxonomyData>("/taxonomy/reference-categories");
+      setTaxonomy(data);
+    } catch (err) {
+      setTaxonomyError(err instanceof Error ? err.message : "Gagal memuat taksonomi");
+    } finally {
+      setTaxonomyLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) void loadTaxonomy();
+  }, [isOpen, loadTaxonomy]);
+
+  // Debounce 300 ms agar pencarian tidak membanjiri API.
+  useEffect(() => {
+    const timer = setTimeout(() => setQ(qInput.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [qInput]);
+
   const loadReferences = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const params = new URLSearchParams({ limit: "60" });
-      if (category) params.append("category_slug", category);
-      if (q) params.append("q", q);
+      if (style) params.set("style", style);
+      if (layout) params.set("layout", layout);
+      if (structure) params.set("structure", structure);
+      if (industry) params.set("industry", industry);
+      if (size) params.set("size", size);
+      if (lightingProfile) params.set("lighting_profile", lightingProfile);
+      if (q) params.set("q", q);
 
-      const res = await apiGet<{ items: ReferenceItem[] }>(`/references?${params.toString()}`);
+      const res = await apiGet<{ items: ReferenceItem[]; total: number }>(
+        `/references?${params.toString()}`,
+      );
       setItems(res.items);
+      setTotal(res.total);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat referensi");
+      setItems([]);
+      setTotal(0);
     } finally {
       setLoading(false);
     }
-  }, [category, q]);
+  }, [style, layout, structure, industry, size, lightingProfile, q, isOpen]);
 
   useEffect(() => {
-    if (isOpen) {
-      loadReferences();
-    }
+    if (isOpen) void loadReferences();
   }, [isOpen, loadReferences]);
 
-  async function handleApply(ref: ReferenceItem) {
-    setApplyingId(ref.id);
+  const styleOptions = useMemo(() => {
+    const styles = taxonomy.style ?? [];
+    const allCount = styles.reduce((sum, item) => sum + item.approved_count, 0);
+    return [
+      { slug: "", label: "Semua", count: allCount },
+      ...styles.map((item) => ({ slug: item.slug, label: item.name_id, count: item.approved_count })),
+    ];
+  }, [taxonomy]);
+
+  const styleBySlug = useMemo(() => {
+    const map: Record<string, TaxonomyCategory> = {};
+    for (const item of taxonomy.style ?? []) map[item.slug] = item;
+    return map;
+  }, [taxonomy]);
+
+  function resolvePrimaryStyle(reference: ReferenceItem): string {
+    const found = (reference.category_slugs ?? []).find((slug) => Boolean(styleBySlug[slug]));
+    return found ?? reference.primary_style_slug ?? reference.category_slug;
+  }
+
+  function secondaryTags(reference: ReferenceItem): string[] {
+    const primary = resolvePrimaryStyle(reference);
+    const fromSlugs = (reference.category_slugs ?? []).filter(
+      (slug) => slug !== primary && !styleBySlug[slug],
+    );
+    const fromTags = (reference.style_tags ?? []).filter((tag) => tag !== primary);
+    return Array.from(new Set([...fromSlugs, ...fromTags])).slice(0, 3);
+  }
+
+  function resetFilters() {
+    setStyle("");
+    setLayout("");
+    setStructure("");
+    setIndustry("");
+    setSize("");
+    setLightingProfile("");
+    setQInput("");
+    setQ("");
+  }
+
+  function setDimension(key: DimensionKey, value: string) {
+    if (key === "layout") setLayout(value);
+    if (key === "structure") setStructure(value);
+    if (key === "industry") setIndustry(value);
+    if (key === "size") setSize(value);
+  }
+
+  async function handleApply(reference: ReferenceItem) {
+    if (applyingId) return;
+    setApplyingId(reference.id);
     setError(null);
     try {
-      const updated = await apiPostJson<ProjectDetail>(`/projects/${projectId}/apply-reference`, {
-        reference_id: ref.id,
+      await apiPostJson<ProjectDetail>(`/projects/${projectId}/apply-reference`, {
+        reference_id: reference.id,
       });
-      if (updated.reference_image_url) {
-        onApplied(updated.reference_image_url);
-      }
+      onApplied(reference);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal menerapkan referensi");
@@ -82,92 +211,242 @@ export function ReferenceSelectorModal({ projectId, isOpen, onClose, onApplied }
 
   if (!isOpen) return null;
 
-  const filteredItems = items.filter(
-    (item) =>
-      !q ||
-      item.caption_text.toLowerCase().includes(q.toLowerCase()) ||
-      item.style_tags.some((t) => t.toLowerCase().includes(q.toLowerCase())),
-  );
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl text-slate-100">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#05050A]/85 p-3 backdrop-blur-xl sm:p-6">
+      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#05050A]/90 shadow-[0_0_120px_rgba(0,240,255,0.12)] backdrop-blur-2xl">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 bg-gradient-to-r from-cyan-400/[0.07] via-transparent to-fuchsia-400/[0.07] px-5 py-4">
           <div>
-            <h3 className="text-base font-bold text-sky-400">Pilih Referensi Stand Booth</h3>
-            <p className="text-xs text-slate-400">Pilih 1 dari 60 referensi kurasi untuk dijadikan Base Kanvas</p>
+            <h3 className="flex items-center gap-2 text-base font-bold text-[#F8FAFC]">
+              <span className="h-2 w-2 rounded-full bg-gradient-to-r from-cyan-300 to-fuchsia-400 shadow-[0_0_12px_#00F0FF]" />
+              Pilih Referensi
+            </h3>
+            <p className="mt-1 text-xs text-slate-400">
+              {taxonomyLoading
+                ? "Memuat taksonomi…"
+                : `${total} referensi kurasi · klik kartu untuk menerapkan ke Base Kanvas`}
+            </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-300 hover:bg-slate-800"
+            className="rounded-full border border-white/10 px-3 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:border-white/25 hover:bg-white/5 hover:text-white"
           >
             ✕ Tutup
           </button>
         </div>
 
-        {error && <div className="mt-3 rounded-lg border border-red-500/30 bg-red-950/40 p-2 text-xs text-red-300">{error}</div>}
+        <div className="flex flex-col gap-3 border-b border-white/10 px-5 py-4">
+          <div className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {styleOptions.map((option) => (
+              <button
+                key={option.slug || "all"}
+                type="button"
+                onClick={() => setStyle(option.slug)}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold transition ${
+                  style === option.slug
+                    ? "bg-gradient-to-r from-cyan-400/20 via-sky-500/20 to-fuchsia-400/20 text-white ring-1 ring-inset ring-cyan-300/60 shadow-[0_0_24px_rgba(0,240,255,0.18)]"
+                    : "border border-white/10 bg-white/[0.03] text-slate-400 hover:border-cyan-300/30 hover:text-slate-200"
+                }`}
+              >
+                {option.label}
+                <span
+                  className={`ml-1.5 font-mono text-[10px] ${
+                    style === option.slug ? "text-cyan-200" : "text-slate-500"
+                  }`}
+                >
+                  {option.count}
+                </span>
+              </button>
+            ))}
+          </div>
 
-        {/* Filter Controls */}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          {CATEGORY_TABS.map((tab) => (
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            {DIMENSION_FILTERS.map(({ key, label }) => {
+              const value =
+                key === "layout"
+                  ? layout
+                  : key === "structure"
+                    ? structure
+                    : key === "industry"
+                      ? industry
+                      : size;
+              return (
+                <label key={key} className="flex flex-col gap-1">
+                  <span className="text-[9px] uppercase tracking-wider text-slate-500">{label}</span>
+                  <select
+                    value={value}
+                    onChange={(event) => setDimension(key, event.target.value)}
+                    className="w-full truncate rounded-xl border border-white/10 bg-[#0B0E18] px-2 py-2 text-[11px] text-slate-200 outline-none transition focus:border-cyan-300/60"
+                  >
+                    <option value="">Semua</option>
+                    {(taxonomy[key] ?? []).map((item) => (
+                      <option key={item.slug} value={item.slug}>
+                        {item.name_id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            })}
+            <label className="flex flex-col gap-1">
+              <span className="text-[9px] uppercase tracking-wider text-slate-500">Pencahayaan</span>
+              <select
+                value={lightingProfile}
+                onChange={(event) => setLightingProfile(event.target.value)}
+                className="w-full truncate rounded-xl border border-white/10 bg-[#0B0E18] px-2 py-2 text-[11px] text-slate-200 outline-none transition focus:border-cyan-300/60"
+              >
+                {LIGHTING_OPTIONS.map((option) => (
+                  <option key={option.value || "all"} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-500">
+                ⌕
+              </span>
+              <input
+                type="text"
+                value={qInput}
+                onChange={(event) => setQInput(event.target.value)}
+                placeholder="Cari caption, tag, atau blueprint… (300 ms)"
+                className="w-full rounded-xl border border-white/10 bg-[#0B0E18] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-300/60 focus:outline-none"
+              />
+            </div>
             <button
-              key={tab.value}
-              onClick={() => setCategory(tab.value)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                category === tab.value
-                  ? "bg-sky-500 text-white shadow-md"
-                  : "border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800"
-              }`}
+              type="button"
+              onClick={resetFilters}
+              className="shrink-0 rounded-xl border border-white/10 px-3 py-2 text-[11px] font-semibold text-slate-300 transition hover:border-fuchsia-300/40 hover:text-white"
             >
-              {tab.label}
+              Reset Filter
             </button>
-          ))}
-          <input
-            type="text"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Cari gaya..."
-            className="ml-auto rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
-          />
+          </div>
+
+          {taxonomyError && (
+            <p className="text-[11px] text-amber-300">
+              Taksonomi gagal dimuat: {taxonomyError}{" "}
+              <button type="button" onClick={loadTaxonomy} className="underline">
+                Coba lagi
+              </button>
+            </p>
+          )}
         </div>
 
-        {/* Reference Grid */}
-        <div className="mt-4 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pr-1">
+        <div className="flex-1 overflow-y-auto px-5 py-4">
           {loading ? (
-            <div className="col-span-full py-12 text-center text-xs text-slate-500">Memuat 60 referensi...</div>
-          ) : filteredItems.length === 0 ? (
-            <div className="col-span-full py-12 text-center text-xs text-slate-500">Tidak ada referensi ditemukan</div>
-          ) : (
-            filteredItems.map((ref) => (
-              <div
-                key={ref.id}
-                className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-2.5 transition hover:border-sky-500/50 hover:bg-slate-900"
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              {Array.from({ length: 8 }).map((_, index) => (
+                <SkeletonCard key={index} />
+              ))}
+            </div>
+          ) : error ? (
+            <div className="flex flex-col items-center gap-3 rounded-2xl border border-red-400/20 bg-red-500/10 px-6 py-14 text-center">
+              <p className="text-sm text-red-200">{error}</p>
+              <button
+                type="button"
+                onClick={loadReferences}
+                className="rounded-full border border-red-300/30 px-4 py-1.5 text-[11px] font-semibold text-red-100 transition hover:bg-red-400/10"
               >
-                <div>
-                  <img
-                    src={ref.thumbnail_url}
-                    alt={ref.caption_text}
-                    className="w-full h-24 object-cover rounded-lg border border-slate-800"
-                  />
-                  <div className="mt-2">
-                    <span className="inline-block rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-bold text-sky-400 border border-sky-500/20">
-                      {ref.category_slug}
-                    </span>
-                    <p className="mt-1 text-[11px] font-semibold text-slate-200 line-clamp-2">{ref.caption_text}</p>
-                  </div>
-                </div>
+                Coba lagi
+              </button>
+            </div>
+          ) : items.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+              <div className="text-3xl text-slate-600">◇</div>
+              <p className="text-sm font-semibold text-slate-200">
+                Tidak ada referensi dengan filter ini
+              </p>
+              <p className="max-w-sm text-xs leading-relaxed text-slate-500">
+                Coba longgarkan filter atau reset untuk melihat seluruh koleksi.
+              </p>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="mt-2 rounded-full border border-cyan-300/30 px-4 py-1.5 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-400/10"
+              >
+                Reset Filter
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              {items.map((reference) => {
+                const primarySlug = resolvePrimaryStyle(reference);
+                const primary = styleBySlug[primarySlug];
+                const tags = secondaryTags(reference);
+                return (
+                  <article
+                    key={reference.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => void handleApply(reference)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        void handleApply(reference);
+                      }
+                    }}
+                    aria-label={`Terapkan referensi ${reference.caption_text || primarySlug}`}
+                    className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] text-left transition hover:-translate-y-0.5 hover:border-cyan-300/50 hover:shadow-[0_0_32px_rgba(0,240,255,0.18)] focus:border-cyan-300/70 focus:outline-none disabled:opacity-60"
+                  >
+                    <div className="relative aspect-[4/3] overflow-hidden bg-slate-900">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={reference.thumbnail_url || reference.image_url}
+                        alt={reference.caption_text || primarySlug}
+                        loading="lazy"
+                        className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#05050A]/85 via-transparent to-transparent" />
+                      {applyingId === reference.id && (
+                        <div className="absolute inset-0 flex items-center justify-center bg-[#05050A]/65 text-[11px] font-semibold text-cyan-100 backdrop-blur-sm">
+                          Menerapkan…
+                        </div>
+                      )}
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleApply(ref)}
-                  disabled={applyingId === ref.id}
-                  className="mt-3 w-full rounded-lg bg-sky-600 px-2 py-1.5 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-50 transition"
-                >
-                  {applyingId === ref.id ? "⏳ Menerapkan..." : "🎯 Gunakan sbg Base Kanvas"}
-                </button>
-              </div>
-            ))
+                    <div className="flex flex-1 flex-col gap-2 p-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full bg-gradient-to-r from-cyan-400/15 to-fuchsia-400/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 ring-1 ring-inset ring-cyan-300/25">
+                          {primary?.name_id ?? primarySlug}
+                        </span>
+                        {tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-400"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                      <p className="line-clamp-2 text-xs font-medium leading-relaxed text-slate-200">
+                        {reference.caption_text || "Tanpa judul"}
+                      </p>
+                      <span
+                        className={`mt-auto rounded-full border px-2 py-1 text-center text-[10px] font-bold ${
+                          applyingId === reference.id
+                            ? "border-cyan-300/40 bg-cyan-400/10 text-cyan-100"
+                            : "border-cyan-300/20 bg-cyan-400/10 text-cyan-200 group-hover:border-cyan-200/50 group-hover:bg-cyan-400/20"
+                        }`}
+                      >
+                        {applyingId === reference.id ? "⏳ Menerapkan…" : "Terapkan Referensi"}
+                      </span>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-5 py-3 text-[11px] text-slate-500">
+          <span>{loading ? "Memuat…" : `${items.length} dari ${total} referensi`}</span>
+          <span className="font-mono text-[10px] uppercase tracking-wider text-slate-600">
+            Material You · Neon
+          </span>
         </div>
       </div>
     </div>

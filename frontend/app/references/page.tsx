@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { ReferenceFiltersUI } from "@/components/ReferenceFilters";
 import { RefFeed } from "@/components/ReferenceFilters";
-import { serverGet } from "@/lib/server-api";
+import { apiGet } from "@/lib/api";
 
 export default function ReferencesPage() {
   const [filters] = useState<{
@@ -18,17 +18,21 @@ export default function ReferencesPage() {
 
   useEffect(() => {
     async function fetchData() {
-      const data = await serverGet<RefFeed>("/references?" + new URLSearchParams({
-        category_slug: filters.category_slug,
-        style_tag: filters.style_tag || "",
-        q: filters.q || "",
-        page: String(filters.page),
-        limit: String(filters.limit),
-      }));
-      if (!data) {
-        setError("Error loading references");
-      } else {
+      try {
+        const data = await apiGet<RefFeed>(
+          "/references?" +
+            new URLSearchParams({
+              category_slug: filters.category_slug,
+              style_tag: filters.style_tag || "",
+              q: filters.q || "",
+              page: String(filters.page),
+              limit: String(filters.limit),
+            }),
+        );
         setData(data);
+        setError(null);
+      } catch {
+        setError("Gagal memuat referensi");
       }
     }
     void fetchData();

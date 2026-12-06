@@ -16,6 +16,7 @@ export default function LoginPage() {
     if (res.ok) {
         const data = await res.json();
         localStorage.setItem("token", data.access_token);
+        document.cookie = `token=${encodeURIComponent(data.access_token)}; path=/; SameSite=Lax${window.location.protocol === "https:" ? "; Secure" : ""}`;
         router.push("/admin");
     } else {
         alert("Login failed");

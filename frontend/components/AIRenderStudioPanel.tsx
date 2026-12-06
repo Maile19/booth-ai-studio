@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { apiGet, apiPostForm, apiPostJson } from "@/lib/api";
+import {
+  apiGet,
+  buildRenderFormData,
+  enhancePrompt,
+  submitRenderJob,
+} from "@/lib/api";
 import { dataUrlToBlob, downloadUrl, type ExportMaps } from "@/lib/canvas-export";
 
 export type RenderJob = {
@@ -33,6 +38,16 @@ type Props = {
   lightingPreset: string;
   onLightingPresetChange: (preset: string) => void;
   onExportMaps: () => Promise<ExportMaps>;
+  /** Referensi aktif (DNA gaya) dari proyek; null = tanpa reference grounding. */
+  referenceId?: string | null;
+  referenceTitle?: string | null;
+  lightingIntensity?: number;
+  lightingWarmth?: number;
+  lightingAmbience?: number;
+  /** Jumlah aset yang sudah ditempatkan di kanvas. */
+  placementCount?: number;
+  /** Zona spasial aktif dari manifest (derives dari aset terpasang). */
+  zones?: string[];
 };
 
 const LIGHTING_OPTIONS = [
@@ -47,14 +62,25 @@ export function AIRenderStudioPanel({
   lightingPreset,
   onLightingPresetChange,
   onExportMaps,
+  referenceId = null,
+  referenceTitle = null,
+  lightingIntensity = 1,
+  lightingWarmth = 0.5,
+  lightingAmbience = 0.5,
+  placementCount = 0,
+  zones = [],
 }: Props) {
   const [promptRaw, setPromptRaw] = useState(
     "Futuristic tech exhibition booth with glossy surfaces, LED accent lighting, and interactive display counter",
   );
   const [promptEnhanced, setPromptEnhanced] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
-  const [strictness, setStrictness] = useState(0.85);
+  /** Skala 0-100 integer, default 85 bila belum diatur. */
+  const [strictPreservation, setStrictPreservation] = useState(85);
   const [modeBadge, setModeBadge] = useState<string | null>(null);
+  const [zonesUsed, setZonesUsed] = useState<string[]>([]);
+  const [referenceApplied, setReferenceApplied] = useState(Boolean(referenceId));
+  const [spatialSummary, setSpatialSummary] = useState<Record<string, unknown> | null>(null);
 
   const [enhancing, setEnhancing] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -78,6 +104,9 @@ export function AIRenderStudioPanel({
 
   // Load history on mount
   useEffect(() => {
+    setZonesUsed([]);
+    setReferenceApplied(Boolean(referenceId));
+    setSpatialSummary(null);
     loadHistory();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
@@ -100,20 +129,23 @@ export function AIRenderStudioPanel({
     setError(null);
     setInfo(null);
     try {
-      const res = await apiPostJson<{
-        prompt_enhanced: string;
-        negative_prompt: string;
-        mode: string;
-        fallback_reason?: string | null;
-      }>("/ai/enhance-prompt", {
+      const res = await enhancePrompt({
         project_id: projectId,
         prompt_raw: promptRaw,
         lighting_preset: lightingPreset,
+        reference_id: referenceId ?? undefined,
+        lighting_intensity: lightingIntensity,
+        lighting_warmth: lightingWarmth,
+        lighting_ambience: lightingAmbience,
+        strict_preservation: strictPreservation,
       });
       // Isi ke field editor yang MUNGKIN DIUBAI pengguna (bukan read-only)
       setPromptEnhanced(res.prompt_enhanced);
       setNegativePrompt(res.negative_prompt);
       setModeBadge(res.mode);
+      setZonesUsed(res.zones_used ?? []);
+      setReferenceApplied(Boolean(res.reference_applied));
+      setSpatialSummary(res.compiled_summary ?? null);
       if (res.fallback_reason) {
         setInfo(`Enhancer berjalan dengan fallback: ${res.fallback_reason}`);
       }
@@ -147,21 +179,21 @@ export function AIRenderStudioPanel({
       const maps = await onExportMaps();
       setCompositePreview(maps.composite);
 
-      // 2. Prepare FormData
-      const formData = new FormData();
-      formData.append("composite", dataUrlToBlob(maps.composite), "composite.png");
-      formData.append("protection_mask", dataUrlToBlob(maps.mask), "protection_mask.png");
-      formData.append("layout_guide", dataUrlToBlob(maps.layout), "layout_guide.png");
-      formData.append("prompt_raw", promptRaw);
-      if (promptEnhanced) formData.append("prompt_enhanced", promptEnhanced);
-      formData.append("strictness_level", String(strictness));
-      formData.append("lighting_preset", lightingPreset);
-
-      // 3. Post to backend render endpoint
-      const accepted = await apiPostForm<{ job_id: string; status: string; mode: string }>(
-        `/projects/${projectId}/render`,
-        formData,
-      );
+      // 2. Post to backend render endpoint (FormData dibangun helper dengan spatial overrides)
+      const accepted = await submitRenderJob(projectId, {
+        composite: dataUrlToBlob(maps.composite),
+        protection_mask: dataUrlToBlob(maps.mask),
+        layout_guide: dataUrlToBlob(maps.layout),
+        prompt_raw: promptRaw,
+        prompt_enhanced: promptEnhanced || null,
+        strictness_level: strictPreservation / 100,
+        lighting_preset: lightingPreset,
+        reference_id: referenceId,
+        lighting_intensity: lightingIntensity,
+        lighting_warmth: lightingWarmth,
+        lighting_ambience: lightingAmbience,
+        strict_preservation: strictPreservation,
+      });
 
       setModeBadge(accepted.mode);
 
@@ -206,8 +238,12 @@ export function AIRenderStudioPanel({
     }
   }
 
+  const zonesCount = zonesUsed.length > 0 ? zonesUsed.length : zones.length;
+  const dnaActive = referenceApplied || Boolean(referenceId);
+  const groundingActive = dnaActive && zonesCount > 0;
+
   return (
-    <div className="flex flex-col gap-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-5 text-slate-200">
+    <div className="flex flex-col gap-5 rounded-3xl border border-slate-800 bg-panel backdrop-blur-xl p-5 text-slate-200 neon-border">
       <div className="flex items-center justify-between border-b border-slate-800 pb-3">
         <div className="flex items-center gap-2">
           <span className="text-base font-bold text-sky-400">✨ AI Render Studio</span>
@@ -215,6 +251,56 @@ export function AIRenderStudioPanel({
             {modeBadge ? `${modeBadge.toUpperCase()} MODE` : "MOCK MODE"}
           </span>
         </div>
+      </div>
+
+      {/* Spatial grounding status — subtle Material You Dark + Neon */}
+      <div
+        className={`flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 ${
+          groundingActive
+            ? "border-cyan-400/25 bg-cyan-950/20"
+            : "border-slate-800 bg-slate-950/40"
+        }`}
+        title={`Reference: ${referenceTitle ?? referenceId ?? "tidak aktif"} · ${zonesCount} zona · strict ${strictPreservation}%`}
+      >
+        <span className="relative flex h-2 w-2 shrink-0">
+          {groundingActive && (
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400/60" />
+          )}
+          <span
+            className={`relative inline-flex h-2 w-2 rounded-full ${
+              groundingActive ? "bg-cyan-300" : "bg-slate-600"
+            }`}
+          />
+        </span>
+        <span
+          className={`text-[10px] font-semibold uppercase tracking-wider ${
+            groundingActive ? "text-cyan-200" : "text-slate-500"
+          }`}
+        >
+          {dnaActive && zonesCount > 0
+            ? "Reference Style DNA + Spatial Zones aktif"
+            : dnaActive
+              ? "Reference Style DNA aktif"
+              : zonesCount > 0
+                ? `Spatial Zones aktif × ${zonesCount}`
+                : "Tanpa spatial grounding"}
+        </span>
+        {dnaActive && (
+          <span className="rounded-full border border-cyan-300/25 bg-cyan-400/10 px-2 py-0.5 text-[9px] font-mono text-cyan-200">
+            Reference DNA
+          </span>
+        )}
+        {zonesCount > 0 && (
+          <span className="rounded-full border border-fuchsia-300/25 bg-fuchsia-400/10 px-2 py-0.5 text-[9px] font-mono text-fuchsia-200">
+            Zones × {zonesCount}
+          </span>
+        )}
+        {zonesUsed.length > 0 && (
+          <span className="text-[9px] font-mono text-slate-500">
+            zones: {zonesUsed.slice(0, 3).join(", ")}
+            {zonesUsed.length > 3 ? "…" : ""}
+          </span>
+        )}
       </div>
 
       {error && (
@@ -261,17 +347,20 @@ export function AIRenderStudioPanel({
           <div>
             <div className="flex justify-between items-center mb-1">
               <label className="text-xs font-medium text-slate-300">Strict Object Preservation</label>
-              <span className="text-xs font-mono text-sky-400">{strictness.toFixed(2)}</span>
+              <span className="text-xs font-mono text-sky-400">{strictPreservation}%</span>
             </div>
             <input
               type="range"
-              min="0.0"
-              max="1.0"
-              step="0.05"
-              value={strictness}
-              onChange={(e) => setStrictness(parseFloat(e.target.value))}
-              className="w-full accent-sky-400"
+              min="0"
+              max="100"
+              step="1"
+              value={strictPreservation}
+              onChange={(e) => setStrictPreservation(Number.parseInt(e.target.value, 10))}
+              className="w-full h-2 rounded-full appearance-none bg-slate-800 cursor-pointer accent-sky-400 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-sky-400 [&::-webkit-slider-thumb]:shadow-[0_0_10px_#38bdf8]"
             />
+            <p className="mt-1 text-[10px] text-slate-500">
+              {placementCount} aset terpasang · kontrol perlindungan objek 0-100
+            </p>
           </div>
         </div>
 
@@ -314,7 +403,7 @@ export function AIRenderStudioPanel({
           type="button"
           onClick={handleGenerate}
           disabled={generating}
-          className="w-full rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 py-3 text-sm font-bold text-white shadow-lg hover:from-sky-400 hover:to-blue-500 disabled:opacity-50 transition"
+          className="w-full rounded-2xl bg-gradient-to-r from-sky-500 via-blue-600 to-violet-600 py-3 text-sm font-bold text-white shadow-[0_0_20px_rgba(56,189,248,0.3)] hover:shadow-[0_0_30px_rgba(168,85,247,0.5)] active:scale-[0.98] transition-all duration-300"
         >
           {generating ? "🚀 Memproses Render PNG..." : "🖼️ Generate Final PNG"}
         </button>

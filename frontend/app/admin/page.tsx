@@ -3,6 +3,15 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { apiGet, apiPostJson } from "@/lib/api";
+import { ReferenceHarvesterPanel } from "@/components/admin/ReferenceHarvesterPanel";
+
+const ADMIN_TABS = [
+  { id: "references", label: "Referensi" },
+  { id: "reference-console", label: "Galeri Referensi & Harvester" },
+  { id: "lora-trainer", label: "LoRA Trainer" },
+  { id: "rab", label: "RAB Config" },
+  { id: "system-monitor", label: "System Monitor" },
+] as const;
 
 // ... inside AdminPage:
 type User = {
@@ -43,19 +52,29 @@ export default function AdminPage() {
   return (
     <div className="p-8">
       <h1 className="text-2xl font-bold mb-4">Admin Dashboard</h1>
-      <div className="flex border-b mb-4">
-        {["references", "lora-trainer", "rab", "system-monitor"].map((tab) => (
-          <button
-            key={tab}
-            className={`px-4 py-2 capitalize ${activeTab === tab ? "border-b-2 border-blue-500" : ""}`}
-            onClick={() => setActiveTab(tab)}
-          >
-            {tab.replace("-", " ")}
-          </button>
-        ))}
+      <div className="flex flex-wrap gap-1 border-b border-white/10 pb-px">
+        {ADMIN_TABS.map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              aria-current={active ? "page" : undefined}
+              className={`-mb-px border-b-2 px-3 py-2 text-[11px] font-semibold transition-all duration-300 sm:px-4 sm:text-xs ${
+                active
+                  ? "border-cyan-300 bg-gradient-to-b from-cyan-400/10 to-transparent text-white shadow-[0_0_24px_rgba(0,240,255,0.10)]"
+                  : "border-transparent text-slate-400 hover:border-white/20 hover:text-slate-200"
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
-      <div>
+      <div className="pt-4">
         {activeTab === "references" && <ReferencesTab />}
+        {activeTab === "reference-console" && <ReferenceHarvesterPanel />}
         {activeTab === "lora-trainer" && <LorasTab />}
         {activeTab === "rab" && <RabTab />}
         {activeTab === "system-monitor" && <MetricsTab />}
@@ -67,12 +86,28 @@ export default function AdminPage() {
 
 function ReferencesTab() {
   const [refs, setRefs] = useState<ReferenceItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    apiGet<ReferenceItem[]>("/admin/references").then((data) => setRefs(data));
+    apiGet<ReferenceItem[]>("/admin/references")
+      .then((data) => {
+        setRefs(data);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "Gagal memuat referensi");
+      });
   }, []);
   return (
     <div>
       <h2 className="font-bold">References</h2>
+      {error && (
+        <div className="mt-2 rounded border border-red-800 bg-red-950/40 p-2 text-sm text-red-200">
+          Gagal memuat referensi: {error}
+        </div>
+      )}
+      {!error && refs.length === 0 && (
+        <div className="p-2 text-sm text-slate-400">Belum ada referensi.</div>
+      )}
       {refs.map((r) => (
         <div key={r.id} className="p-2 border-b">
           {r.category_slug} - {r.status}
@@ -121,6 +156,9 @@ function LorasTab() {
         <input placeholder="Trigger Word" value={trigger} onChange={e => setTrigger(e.target.value)} className="border p-1" />
         <button onClick={handleTrain} className="bg-blue-500 text-white px-2 py-1">Start Training</button>
       </div>
+      {jobs.length === 0 && (
+        <div className="p-2 text-sm text-slate-400">Belum ada job training LoRA.</div>
+      )}
       {jobs.map((j) => (
         <div key={j.id} className="p-2 border-b flex justify-between">
           <div>{j.name} ({j.trigger_word}) - {j.status}</div>
@@ -133,9 +171,24 @@ function LorasTab() {
 
 function RabTab() {
   const [rab, setRab] = useState<Record<string, unknown> | null>(null);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    apiGet<Record<string, unknown>>("/admin/rab-config").then(setRab);
+    apiGet<Record<string, unknown>>("/admin/rab-config")
+      .then((data) => {
+        setRab(data);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "Gagal memuat RAB config");
+      });
   }, []);
+  if (error) {
+    return (
+      <div className="rounded border border-red-800 bg-red-950/40 p-3 text-sm text-red-200">
+        Gagal memuat RAB config: {error}
+      </div>
+    );
+  }
   if (!rab) return <div>Loading...</div>;
   return (
     <div>
