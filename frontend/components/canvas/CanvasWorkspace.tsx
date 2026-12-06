@@ -24,8 +24,9 @@ import {
   initialSize,
   nextTopZ,
   pxPerCm,
-  renormalizeZ,
+  reorderLayer,
   sortByZ,
+  type LayerAction,
   type PlacementLike,
 } from "@/lib/canvas";
 import { AIRenderStudioPanel } from "../AIRenderStudioPanel";
@@ -511,37 +512,17 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
   );
 
   const changeLayer = useCallback(
-    (dir: "front" | "forward" | "backward" | "back") => {
+    (dir: LayerAction) => {
       if (!selected || selected.is_locked) return;
-      const ordered = sortByZ(placementsRef.current);
-      const index = ordered.findIndex((p) => p.id === selected.id);
-      if (index < 0) return;
-
-      if (dir === "front") {
-        if (index === ordered.length - 1) return;
-        const [item] = ordered.splice(index, 1);
-        ordered.push(item);
-      } else if (dir === "back") {
-        if (index === 0) return;
-        const [item] = ordered.splice(index, 1);
-        ordered.unshift(item);
-      } else if (dir === "forward") {
-        if (index >= ordered.length - 1) return;
-        const tmp = ordered[index + 1];
-        ordered[index + 1] = ordered[index];
-        ordered[index] = tmp;
-      } else {
-        if (index <= 0) return;
-        const tmp = ordered[index - 1];
-        ordered[index - 1] = ordered[index];
-        ordered[index] = tmp;
-      }
+      const prev = placementsRef.current;
+      const next = reorderLayer(prev, selected.id, dir);
+      const prevZById = new Map(prev.map((p) => [p.id, p.z_index]));
+      const changed = next.some((p) => prevZById.get(p.id) !== p.z_index);
+      if (!changed && next.every((p, i) => prev[i]?.id === p.id)) return;
 
       snapshot();
-      const prevZById = new Map(placementsRef.current.map((p) => [p.id, p.z_index]));
-      const normalized = renormalizeZ(ordered);
-      setPlacements(normalized);
-      normalized.forEach((p) => {
+      setPlacements(next);
+      next.forEach((p) => {
         if (prevZById.get(p.id) !== p.z_index) {
           dirty.current.add(p.id);
         }

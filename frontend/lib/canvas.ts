@@ -99,6 +99,41 @@ export function renormalizeZ<T extends { z_index: number }>(items: T[]): T[] {
   return items.map((item, index) => ({ ...item, z_index: index + 1 }));
 }
 
+export type LayerAction = "front" | "forward" | "backward" | "back";
+
+/** Ubah urutan layer untuk targetId tanpa memutasi array input. */
+export function reorderLayer<
+  T extends { id: string; z_index: number; is_locked?: boolean },
+>(items: T[], targetId: string, action: LayerAction): T[] {
+  const ordered = sortByZ(items);
+  const index = ordered.findIndex((item) => item.id === targetId);
+  if (index < 0 || ordered[index].is_locked) {
+    return items.slice();
+  }
+
+  if (action === "front") {
+    if (index === ordered.length - 1) return items.slice();
+    const [target] = ordered.splice(index, 1);
+    ordered.push(target);
+  } else if (action === "back") {
+    if (index === 0) return items.slice();
+    const [target] = ordered.splice(index, 1);
+    ordered.unshift(target);
+  } else if (action === "forward") {
+    if (index >= ordered.length - 1) return items.slice();
+    const tmp = ordered[index + 1];
+    ordered[index + 1] = ordered[index];
+    ordered[index] = tmp;
+  } else {
+    if (index <= 0) return items.slice();
+    const tmp = ordered[index - 1];
+    ordered[index - 1] = ordered[index];
+    ordered[index] = tmp;
+  }
+
+  return renormalizeZ(ordered);
+}
+
 export const LIGHTING_PRESETS = [
   { value: "expo_bright", label: "Expo Bright" },
   { value: "warm_gallery", label: "Warm Gallery" },
