@@ -1,0 +1,2507 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panduan Lengkap Booth AI Studio — imaging.apologets.com</title>
+<meta name="description" content="Panduan langkah demi langkah Booth AI Studio: referensi gaya, unggah aset, kanvas 2D, pencahayaan, Strict Object Preservation, enhance prompt, dan render PNG final.">
+<meta name="theme-color" content="#05050A">
+<style>
+/* ============================================================
+   BOOTH AI STUDIO — PANDUAN
+   Material You Dark + Animated Neon. 100% self-contained.
+   ============================================================ */
+:root{
+  --bg:#05050A;
+  --panel:rgba(15,23,42,.72);
+  --panel-2:rgba(2,6,23,.78);
+  --panel-3:rgba(15,23,42,.92);
+  --line:rgba(148,163,184,.16);
+  --line-soft:rgba(148,163,184,.10);
+  --line-neon:rgba(34,211,238,.34);
+  --cyan:#22d3ee;
+  --violet:#8b5cf6;
+  --fuchsia:#e879f9;
+  --emerald:#34d399;
+  --amber:#fbbf24;
+  --red:#f87171;
+  --text:#F8FAFC;
+  --muted:#CBD5E1;
+  --dim:#94A3B8;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace;
+  --sans:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",sans-serif;
+  --radius:20px;
+  --radius-sm:14px;
+  --shadow:0 24px 70px rgba(2,6,23,.55);
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--muted);
+  font-family:var(--sans);
+  font-size:16px;
+  line-height:1.65;
+  overflow-x:hidden;
+}
+img,svg{max-width:100%}
+a{color:var(--cyan);text-decoration:none}
+a:hover{text-decoration:underline}
+h1,h2,h3,h4{color:var(--text);line-height:1.15;letter-spacing:-.02em;margin:0}
+p{margin:0 0 12px}
+strong{color:var(--text);font-weight:650}
+em{font-style:normal;background:linear-gradient(90deg,#67e8f9,#c4b5fd);-webkit-background-clip:text;background-clip:text;color:transparent}
+ul,ol{margin:0 0 14px;padding-left:22px}
+li{margin:.35rem 0}
+::selection{background:rgba(34,211,238,.28);color:#fff}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:3px;border-radius:8px}
+
+/* ---------- background ---------- */
+.bg-grid{
+  position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:
+    linear-gradient(rgba(148,163,184,.045) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(148,163,184,.045) 1px,transparent 1px);
+  background-size:56px 56px;
+  mask-image:radial-gradient(ellipse at 50% 0%,#000 0%,transparent 72%);
+}
+.aurora{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;opacity:.55}
+.aurora i{position:absolute;border-radius:50%;filter:blur(90px);opacity:.20;animation:drift 26s ease-in-out infinite alternate}
+.aurora i:nth-child(1){width:46vw;height:46vw;left:-12vw;top:-18vw;background:#0e7490}
+.aurora i:nth-child(2){width:40vw;height:40vw;right:-10vw;top:8vw;background:#6d28d9;animation-delay:-8s}
+.aurora i:nth-child(3){width:52vw;height:38vw;left:28vw;bottom:-30vw;background:#a21caf;animation-delay:-16s;opacity:.13}
+@keyframes drift{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(4vw,3vh,0) scale(1.08)}}
+
+/* ---------- skip / progress ---------- */
+.skip{position:fixed;left:16px;top:-100px;z-index:200;background:#0B1220;color:var(--text);border:1px solid var(--line-neon);padding:10px 16px;border-radius:12px}
+.skip:focus{top:16px;text-decoration:none}
+#progress{position:fixed;top:0;left:0;height:2px;width:0;z-index:120;background:linear-gradient(90deg,var(--cyan),var(--violet),var(--fuchsia));box-shadow:0 0 14px rgba(34,211,238,.65)}
+
+/* ---------- top bar ---------- */
+.topbar{
+  position:sticky;top:0;z-index:90;
+  background:rgba(5,5,10,.82);
+  border-bottom:1px solid var(--line);
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+}
+.topbar-inner{max-width:1440px;margin:0 auto;padding:10px 24px;display:flex;align-items:center;gap:16px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:700;letter-spacing:-.01em;white-space:nowrap}
+.brand:hover{text-decoration:none}
+.brand .mark{width:30px;height:30px;flex:0 0 auto;display:grid;place-items:center;border-radius:10px;background:linear-gradient(145deg,rgba(34,211,238,.22),rgba(139,92,246,.22));border:1px solid rgba(34,211,238,.35);box-shadow:0 0 22px rgba(34,211,238,.14)}
+.brand small{display:block;font-size:10px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+.brand b{display:block;font-size:14px;line-height:1.1}
+.topbar-actions{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.btn{
+  display:inline-flex;align-items:center;gap:8px;justify-content:center;
+  border-radius:999px;border:1px solid var(--line);
+  background:rgba(15,23,42,.72);color:var(--muted);
+  padding:9px 14px;font-size:12.5px;font-weight:600;line-height:1.2;
+  cursor:pointer;transition:border-color .18s,background .18s,color .18s,transform .18s;
+  white-space:nowrap;
+}
+.btn:hover{border-color:rgba(34,211,238,.45);color:var(--text);background:rgba(15,23,42,.95);text-decoration:none}
+.btn:active{transform:translateY(1px)}
+.btn-primary{
+  border-color:rgba(34,211,238,.55);
+  background:linear-gradient(90deg,rgba(34,211,238,.22),rgba(139,92,246,.22));
+  color:#e6feff;box-shadow:0 0 26px rgba(34,211,238,.14);
+}
+.btn-primary:hover{border-color:rgba(34,211,238,.8);color:#fff}
+.btn-ghost{background:transparent}
+.btn svg{width:15px;height:15px;flex:0 0 auto}
+.only-mobile{display:none}
+
+/* ---------- layout ---------- */
+.layout{
+  position:relative;z-index:1;
+  max-width:1440px;margin:0 auto;
+  display:grid;grid-template-columns:286px minmax(0,1fr);
+  gap:44px;padding:34px 32px 110px;
+}
+.sidebar{position:sticky;top:82px;align-self:start;max-height:calc(100vh - 110px);overflow:auto;padding-right:6px;scrollbar-width:thin}
+.sidebar::-webkit-scrollbar{width:6px}
+.sidebar::-webkit-scrollbar-thumb{background:rgba(148,163,184,.25);border-radius:99px}
+.toc-card{
+  position:sticky;top:0;
+  border:1px solid var(--line);border-radius:var(--radius);
+  background:linear-gradient(180deg,rgba(15,23,42,.88),rgba(2,6,23,.72));
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  box-shadow:var(--shadow);
+  overflow:hidden;
+}
+.toc-head{padding:16px 18px 12px;border-bottom:1px solid var(--line-soft)}
+.toc-head p{margin:0;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--cyan);font-weight:700}
+.toc-head span{display:block;margin-top:4px;font-size:11.5px;color:var(--dim)}
+#tocList{list-style:none;margin:0;padding:10px;display:flex;flex-direction:column;gap:2px}
+#tocList a{
+  display:flex;gap:10px;align-items:flex-start;
+  padding:8px 10px;border-radius:11px;color:var(--dim);
+  font-size:12.5px;line-height:1.4;transition:background .16s,color .16s;
+}
+#tocList a:hover{background:rgba(148,163,184,.07);color:var(--text);text-decoration:none}
+#tocList a .num{
+  flex:0 0 auto;min-width:24px;text-align:center;
+  font-family:var(--mono);font-size:10px;color:rgba(148,163,184,.7);
+  border:1px solid var(--line-soft);border-radius:7px;padding:2px 0;
+}
+#tocList a.active{color:var(--text);background:linear-gradient(90deg,rgba(34,211,238,.13),rgba(139,92,246,.08));box-shadow:inset 2px 0 0 var(--cyan)}
+#tocList a.active .num{color:var(--cyan);border-color:rgba(34,211,238,.35)}
+.toc-foot{padding:12px 18px 16px;border-top:1px solid var(--line-soft);font-size:11px;line-height:1.55;color:var(--dim)}
+.toc-foot b{color:var(--muted);font-weight:600}
+.toc-mini{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.toc-mini span{font-size:10px;color:var(--dim);border:1px solid var(--line-soft);border-radius:999px;padding:3px 8px}
+
+.content{min-width:0}
+section{scroll-margin-top:104px}
+.section{padding:26px 0 8px}
+.section + .section{padding-top:46px}
+
+/* ---------- hero ---------- */
+.hero{padding:44px 0 18px}
+.eyebrow{
+  display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap;
+  font-size:10.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--cyan);margin:0 0 18px;
+}
+.eyebrow .dot{width:7px;height:7px;border-radius:50%;background:var(--cyan);box-shadow:0 0 12px var(--cyan);animation:pulse 2.2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.82)}}
+.hero h1{font-size:clamp(2.15rem,4.7vw,3.75rem);line-height:1.04;letter-spacing:-.035em;margin:0 0 18px;max-width:1100px}
+.hero .lede{font-size:clamp(15px,1.55vw,17.5px);line-height:1.75;color:var(--muted);max-width:880px;margin:0 0 22px}
+.hero-ctas{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 26px}
+.meta-row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 34px}
+.pill{
+  display:inline-flex;align-items:center;gap:7px;
+  border:1px solid var(--line);border-radius:999px;
+  background:rgba(15,23,42,.55);color:var(--muted);
+  padding:7px 12px;font-size:11.5px;font-weight:550;
+}
+.pill b{color:var(--text);font-weight:650}
+.pill .ico{width:14px;height:14px;flex:0 0 auto;color:var(--cyan)}
+.signals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.signal{
+  position:relative;overflow:hidden;
+  border:1px solid var(--line);border-radius:var(--radius);
+  background:linear-gradient(180deg,rgba(15,23,42,.82),rgba(2,6,23,.62));
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  box-shadow:0 18px 50px rgba(2,6,23,.42);
+  padding:18px;
+  transition:border-color .2s,transform .2s;
+}
+.signal:hover{border-color:rgba(34,211,238,.32);transform:translateY(-2px)}
+.signal::after{content:"";position:absolute;inset:0 0 auto 0;height:2px;background:linear-gradient(90deg,var(--cyan),var(--violet));opacity:.7}
+.signal .s-ico{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:rgba(34,211,238,.09);border:1px solid rgba(34,211,238,.22);color:var(--cyan);margin-bottom:12px}
+.signal:nth-child(2) .s-ico{color:var(--violet);background:rgba(139,92,246,.10);border-color:rgba(139,92,246,.26)}
+.signal:nth-child(3) .s-ico{color:var(--fuchsia);background:rgba(232,121,249,.10);border-color:rgba(232,121,249,.26)}
+.signal:nth-child(4) .s-ico{color:var(--emerald);background:rgba(52,211,153,.10);border-color:rgba(52,211,153,.26)}
+.signal h3{font-size:14.5px;margin:0 0 6px}
+.signal p{font-size:12.5px;line-height:1.6;color:var(--dim);margin:0}
+.signal code{font-size:11px}
+
+/* ---------- generic ---------- */
+.lede{font-size:15.5px;line-height:1.75;color:var(--muted);max-width:820px;margin:0 0 22px}
+.section-kicker{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--cyan);font-weight:700;margin:0 0 8px}
+h2{font-size:clamp(1.55rem,3vw,2.35rem);letter-spacing:-.03em;margin:0 0 12px}
+h3{font-size:1.12rem;margin:0 0 8px}
+h4{font-size:.98rem;margin:0 0 6px}
+.lead-title{font-size:1.05rem;color:var(--muted);margin:-4px 0 20px;max-width:820px}
+.gradient-line{height:2px;width:110px;border-radius:999px;background:linear-gradient(90deg,var(--cyan),var(--violet),var(--fuchsia));margin:16px 0 24px;box-shadow:0 0 22px rgba(34,211,238,.18)}
+.card{
+  position:relative;overflow:hidden;
+  border:1px solid var(--line);border-radius:var(--radius);
+  background:linear-gradient(180deg,var(--panel),rgba(2,6,23,.66));
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  box-shadow:var(--shadow);
+  padding:22px;
+}
+.card + .card{margin-top:16px}
+.card::before{content:"";position:absolute;inset:0 0 auto 0;height:1px;background:linear-gradient(90deg,transparent,rgba(34,211,238,.35),transparent);opacity:.7}
+.card h3{font-size:1.02rem}
+.card p:last-child{margin-bottom:0}
+.card .muted{color:var(--dim);font-size:13px;line-height:1.65}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.stack{display:flex;flex-direction:column;gap:16px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.row.between{justify-content:space-between}
+.spacer{flex:1}
+.muted{color:var(--dim);font-size:13px;line-height:1.65}
+.tiny{font-size:11.5px;line-height:1.6;color:var(--dim)}
+.mono{font-family:var(--mono);font-size:.92em}
+.code{
+  font-family:var(--mono);font-size:.9em;
+  background:rgba(34,211,238,.09);border:1px solid rgba(34,211,238,.20);
+  color:#a5f3fc;padding:1px 6px;border-radius:7px;white-space:nowrap;
+}
+.kbd{
+  display:inline-block;min-width:22px;text-align:center;
+  font-family:var(--mono);font-size:11px;line-height:1.4;
+  color:var(--muted);background:rgba(15,23,42,.9);
+  border:1px solid var(--line);border-bottom-width:2px;border-radius:7px;padding:1px 6px;
+}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 9px;font-size:11px;color:var(--muted);background:rgba(15,23,42,.5)}
+.chip.cyan{color:#a5f3fc;border-color:rgba(34,211,238,.28);background:rgba(34,211,238,.08)}
+.chip.violet{color:#ddd6fe;border-color:rgba(139,92,246,.3);background:rgba(139,92,246,.10)}
+.chip.fuchsia{color:#f5d0fe;border-color:rgba(232,121,249,.3);background:rgba(232,121,249,.10)}
+.chip.emerald{color:#a7f3d0;border-color:rgba(52,211,153,.3);background:rgba(52,211,153,.09)}
+
+/* ---------- step header ---------- */
+.step-head{display:grid;grid-template-columns:72px minmax(0,1fr);gap:18px;align-items:start;margin:0 0 22px}
+.step-badge{
+  position:relative;width:72px;height:72px;border-radius:22px;
+  display:grid;place-items:center;overflow:hidden;
+  background:linear-gradient(150deg,rgba(34,211,238,.20),rgba(139,92,246,.18));
+  border:1px solid rgba(34,211,238,.42);
+  box-shadow:0 0 34px rgba(34,211,238,.16), inset 0 1px 0 rgba(255,255,255,.08);
+}
+.step-badge::after{content:"";position:absolute;inset:0;background:linear-gradient(140deg,transparent 40%,rgba(255,255,255,.10));}
+.step-badge span{position:relative;font-size:9px;letter-spacing:.16em;text-transform:uppercase;color:#a5f3fc;font-weight:700}
+.step-badge b{position:relative;font-size:22px;letter-spacing:-.03em;color:#f0feff}
+.step-head h2{margin:0 0 6px;font-size:clamp(1.5rem,2.9vw,2.2rem)}
+.step-head .step-sub{color:var(--muted);font-size:14.5px;line-height:1.65;margin:0;max-width:780px}
+.step-tags{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+
+/* ---------- callouts ---------- */
+.callout{
+  display:flex;gap:12px;align-items:flex-start;
+  border:1px solid var(--line);border-radius:var(--radius-sm);
+  background:rgba(2,6,23,.42);
+  padding:14px 16px;margin:16px 0;
+  font-size:13.5px;line-height:1.65;color:var(--muted);
+}
+.callout .ico{flex:0 0 auto;width:22px;height:22px;margin-top:2px;color:var(--cyan)}
+.callout strong{color:var(--text)}
+.callout p:last-child{margin-bottom:0}
+.callout.tip{border-color:rgba(34,211,238,.28);background:linear-gradient(90deg,rgba(34,211,238,.09),rgba(2,6,23,.35))}
+.callout.tip .ico{color:var(--cyan)}
+.callout.important{border-color:rgba(251,191,36,.30);background:linear-gradient(90deg,rgba(251,191,36,.08),rgba(2,6,23,.35))}
+.callout.important .ico{color:var(--amber)}
+.callout.common{border-color:rgba(232,121,249,.30);background:linear-gradient(90deg,rgba(232,121,249,.08),rgba(2,6,23,.35))}
+.callout.common .ico{color:var(--fuchsia)}
+.callout.note{border-color:rgba(148,163,184,.22);background:rgba(15,23,42,.35)}
+.callout.note .ico{color:var(--muted)}
+.callout .ctext{flex:1 1 auto;min-width:0}
+
+/* ---------- tables ---------- */
+.table-wrap{
+  border:1px solid var(--line);border-radius:16px;overflow:hidden;
+  background:rgba(2,6,23,.42);margin:16px 0;
+  -webkit-overflow-scrolling:touch;
+}
+.table-scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:640px;font-size:12.5px;line-height:1.55}
+thead th{
+  position:sticky;top:0;z-index:1;
+  background:rgba(9,14,26,.98);
+  color:#a5f3fc;text-align:left;vertical-align:middle;
+  font-size:10px;letter-spacing:.10em;text-transform:uppercase;font-weight:700;
+  padding:11px 13px;border-bottom:1px solid rgba(34,211,238,.22);
+  white-space:nowrap;
+}
+tbody td{padding:11px 13px;border-bottom:1px solid var(--line-soft);vertical-align:top;color:var(--muted)}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:rgba(34,211,238,.035)}
+td strong,.td-name{color:var(--text);font-weight:600}
+td .dim{color:var(--dim)}
+td .mono{font-size:11.5px}
+.table-note{font-size:11.5px;color:var(--dim);margin:-6px 0 18px}
+
+/* ---------- prompts ---------- */
+.prompt{
+  border:1px solid rgba(34,211,238,.25);border-radius:16px;overflow:hidden;
+  background:#070B14;margin:14px 0;
+  box-shadow:0 18px 50px rgba(2,6,23,.35);
+}
+.prompt-head{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:10px 14px;border-bottom:1px solid rgba(34,211,238,.16);
+  background:linear-gradient(90deg,rgba(34,211,238,.09),rgba(139,92,246,.06));
+}
+.prompt-head .ptitle{font-size:12px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:8px}
+.prompt-head .ptitle .tag{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--cyan);border:1px solid rgba(34,211,238,.3);border-radius:999px;padding:2px 7px}
+.prompt pre{
+  margin:0;padding:14px 16px;overflow-x:auto;
+  font-family:var(--mono);font-size:12px;line-height:1.7;color:#cbd5e1;
+  white-space:pre-wrap;word-break:break-word;
+}
+.copy{
+  display:inline-flex;align-items:center;gap:6px;
+  border:1px solid rgba(52,211,153,.35);border-radius:999px;
+  background:rgba(52,211,153,.10);color:#a7f3d0;
+  padding:6px 11px;font-size:11px;font-weight:700;cursor:pointer;
+  transition:background .16s,border-color .16s,color .16s;
+}
+.copy:hover{background:rgba(52,211,153,.18);border-color:rgba(52,211,153,.6);color:#ecfdf5}
+.copy.copied{background:rgba(52,211,153,.24);border-color:var(--emerald);color:#f0fdf4}
+
+/* ---------- SVG diagrams ---------- */
+.svg-frame{
+  border:1px solid var(--line);border-radius:22px;overflow:hidden;
+  background:
+    radial-gradient(900px 320px at 12% -10%,rgba(34,211,238,.10),transparent 60%),
+    radial-gradient(800px 300px at 92% 0%,rgba(139,92,246,.10),transparent 60%),
+    #070B14;
+  box-shadow:var(--shadow);margin:18px 0 8px;
+}
+.svg-scroll{overflow-x:auto;overflow-y:hidden;padding:6px}
+.svg-scroll svg{display:block;width:100%;height:auto;min-width:820px}
+@media (min-width:1100px){.svg-scroll svg{min-width:0}}
+.svg-cap{display:flex;gap:10px;align-items:flex-start;font-size:11.5px;line-height:1.6;color:var(--dim);margin:10px 4px 0}
+.svg-cap .n{font-family:var(--mono);font-size:10px;color:var(--cyan);border:1px solid rgba(34,211,238,.25);border-radius:7px;padding:2px 6px;flex:0 0 auto}
+svg text{font-family:var(--sans)}
+
+/* ---------- checklist ---------- */
+.checklist{display:grid;gap:10px;margin:18px 0}
+.check{
+  display:flex;gap:13px;align-items:flex-start;
+  border:1px solid var(--line);border-radius:14px;
+  background:rgba(2,6,23,.38);padding:13px 15px;cursor:pointer;
+  transition:border-color .18s,background .18s;
+}
+.check:hover{border-color:rgba(34,211,238,.38);background:rgba(34,211,238,.035)}
+.check input{
+  appearance:none;-webkit-appearance:none;
+  flex:0 0 auto;width:22px;height:22px;margin:1px 0 0;
+  border:1.5px solid #475569;border-radius:7px;background:#0B1220;
+  display:grid;place-items:center;cursor:pointer;transition:background .18s,border-color .18s,box-shadow .18s;
+}
+.check input:hover{border-color:var(--cyan)}
+.check input:checked{background:linear-gradient(135deg,var(--cyan),var(--violet));border-color:transparent;box-shadow:0 0 16px rgba(34,211,238,.35)}
+.check input:checked::after{content:"✓";color:#04121A;font-size:14px;font-weight:900;line-height:1}
+.check span{font-size:13.5px;line-height:1.6;color:var(--muted);padding-top:1px}
+.check:has(input:checked){border-color:rgba(52,211,153,.35);background:rgba(52,211,153,.055)}
+.check:has(input:checked) span{color:#e2e8f0}
+.check .cnum{font-family:var(--mono);font-size:10px;color:var(--dim);border:1px solid var(--line-soft);border-radius:6px;padding:1px 5px;flex:0 0 auto;margin-top:3px}
+.progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin:22px 0 10px}
+.progress-head .ptitle{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--cyan);font-weight:700}
+.progress-head .pct{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.progress-track{
+  height:14px;border-radius:999px;overflow:hidden;
+  border:1px solid var(--line);background:rgba(2,6,23,.85);
+  box-shadow:inset 0 1px 4px rgba(0,0,0,.6);
+}
+.progress-bar{
+  display:block;height:100%;width:0;border-radius:999px;
+  background:linear-gradient(90deg,#22d3ee,#8b5cf6 55%,#e879f9);
+  box-shadow:0 0 18px rgba(34,211,238,.45);
+  transition:width .35s cubic-bezier(.22,1,.36,1);
+  position:relative;overflow:hidden;
+}
+.progress-bar::after{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);
+  transform:translateX(-100%);animation:sheen 2.2s ease-in-out infinite;
+}
+@keyframes sheen{0%{transform:translateX(-100%)}60%,100%{transform:translateX(100%)}}
+.checklist-summary{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;margin-top:14px;font-size:12.5px;color:var(--dim)}
+.checklist-summary b{color:var(--text)}
+
+/* ---------- accordion ---------- */
+.accordion{display:flex;flex-direction:column;gap:10px;margin:16px 0}
+details.trouble{
+  border:1px solid var(--line);border-radius:16px;overflow:hidden;
+  background:rgba(2,6,23,.38);
+  transition:border-color .18s,background .18s;
+}
+details.trouble[open]{border-color:rgba(34,211,238,.28);background:rgba(9,14,26,.55)}
+details.trouble summary{
+  list-style:none;cursor:pointer;
+  display:flex;align-items:center;gap:12px;
+  padding:14px 18px;font-size:13.5px;font-weight:650;color:var(--text);
+}
+details.trouble summary::-webkit-details-marker{display:none}
+details.trouble summary .q{flex:1 1 auto;min-width:0}
+details.trouble summary .q small{display:block;font-size:11px;color:var(--dim);font-weight:500;margin-top:2px}
+details.trouble summary .plus{
+  flex:0 0 auto;width:28px;height:28px;display:grid;place-items:center;
+  border:1px solid var(--line);border-radius:999px;color:var(--cyan);
+  font-family:var(--mono);font-size:17px;line-height:1;
+  transition:background .18s,border-color .18s;
+}
+details.trouble[open] summary .plus{background:rgba(34,211,238,.12);border-color:rgba(34,211,238,.4)}
+details.trouble .body{
+  padding:0 18px 16px;border-top:1px solid var(--line-soft);
+  font-size:13px;line-height:1.7;color:var(--muted);
+}
+details.trouble .body p:last-child{margin-bottom:0}
+details.trouble .fix{
+  margin-top:10px;padding:11px 13px;border-radius:12px;
+  border:1px solid rgba(52,211,153,.25);background:rgba(52,211,153,.07);
+  color:#d1fae5;font-size:12.5px;line-height:1.6;
+}
+details.trouble .fix b{color:#ecfdf5}
+
+/* ---------- misc ---------- */
+.divider{height:1px;background:linear-gradient(90deg,transparent,var(--line),transparent);margin:34px 0}
+.quote{
+  margin:18px 0;padding:16px 18px;border-left:3px solid var(--violet);
+  background:linear-gradient(90deg,rgba(139,92,246,.10),rgba(2,6,23,.2));
+  border-radius:0 14px 14px 0;color:var(--muted);font-size:14px;line-height:1.7;
+}
+.quote .who{display:block;margin-top:8px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.two-col{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+@media (max-width:980px){
+  .layout{grid-template-columns:1fr;gap:24px;padding:24px 18px 90px}
+  .sidebar{position:fixed;top:0;left:0;bottom:0;width:min(88vw,350px);z-index:110;max-height:none;transform:translateX(-102%);transition:transform .28s cubic-bezier(.22,1,.36,1);padding:18px;background:rgba(5,5,10,.98);border-right:1px solid var(--line)}
+  body.toc-open .sidebar{transform:translateX(0);box-shadow:0 0 80px rgba(0,0,0,.8)}
+  .scrim{position:fixed;inset:0;z-index:105;background:rgba(2,6,23,.72);backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity .24s}
+  body.toc-open .scrim{opacity:1;pointer-events:auto}
+  .only-mobile{display:inline-flex}
+  .signals{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid-3{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .step-head{grid-template-columns:62px minmax(0,1fr);gap:14px}
+  .step-badge{width:62px;height:62px;border-radius:18px}
+  .step-badge b{font-size:19px}
+  .two-col{grid-template-columns:1fr}
+}
+@media (max-width:640px){
+  .topbar-inner{padding:10px 14px;gap:10px}
+  .brand small{display:none}
+  .brand b{font-size:13px}
+  .topbar-actions .btn span{display:none}
+  .topbar-actions .btn svg{width:17px;height:17px}
+  .hero{padding:30px 0 10px}
+  .signals,.grid-4,.grid-3{grid-template-columns:1fr}
+  .grid-2{grid-template-columns:1fr}
+  .card{padding:18px}
+  .step-head{grid-template-columns:1fr;gap:12px}
+  .step-badge{width:54px;height:54px;border-radius:16px}
+  .step-badge b{font-size:17px}
+  .step-head h2{font-size:1.45rem}
+  .layout{padding:18px 14px 80px}
+  .table-scroll table{min-width:560px;font-size:12px}
+  .prompt-head{align-items:flex-start}
+  .progress-head{align-items:flex-start}
+}
+
+/* ---------- print ---------- */
+@media print{
+  @page{margin:16mm}
+  html{scroll-behavior:auto}
+  body{background:#fff;color:#111;font-size:10.5pt;line-height:1.5}
+  .bg-grid,.aurora,#progress,.topbar,.sidebar,.scrim,.toTop,.copy,.no-print,.hero-ctas .btn,.pill{display:none!important}
+  .layout{display:block;max-width:none;padding:0}
+  .content{width:auto}
+  section{scroll-margin:0;break-inside:avoid;margin:0 0 14px}
+  .hero{padding:0 0 10px}
+  .hero h1{font-size:22pt;color:#111}
+  .hero .lede,.lede,.muted,.tiny,details.trouble .body,callout{color:#222}
+  h1,h2,h3,h4{color:#111}
+  .card,.callout,.prompt,details.trouble,.table-wrap,.check{
+    background:#fff!important;box-shadow:none!important;border-color:#cbd5e1!important;color:#111!important;
+  }
+  .card::before,.signal::after,.progress-bar::after{display:none}
+  .prompt{background:#fff!important;border:1px solid #cbd5e1!important}
+  .prompt pre{color:#111!important;white-space:pre-wrap}
+  .prompt-head{background:#f1f5f9!important;border-bottom:1px solid #cbd5e1!important}
+  .prompt-head .ptitle,.prompt-head .tag{color:#111!important}
+  .step-badge{background:#f1f5f9!important;border:1px solid #94a3b8!important;box-shadow:none!important;color:#111!important}
+  .step-badge b,.step-badge span{color:#111!important}
+  .table-wrap{border:1px solid #cbd5e1;overflow:visible}
+  table{min-width:0;font-size:9pt}
+  thead th{background:#f1f5f9!important;color:#111!important;border-bottom:1px solid #94a3b8!important;position:static}
+  tbody td{color:#111!important;border-bottom:1px solid #e2e8f0!important}
+  tbody tr:hover{background:transparent}
+  .gradient-line{display:none}
+  .progress-track{border:1px solid #94a3b8}
+  .progress-bar{background:#94a3b8!important;box-shadow:none!important}
+  .check input{appearance:auto!important;border:1px solid #64748b!important;width:14px;height:14px}
+  .check input:checked{background:none!important}
+  .check input:checked::after{content:""}
+  .check:has(input:checked){background:transparent!important;border-color:#cbd5e1!important}
+  details.trouble{break-inside:avoid}
+  details.trouble .body{display:block}
+  a{color:#111!important;text-decoration:none}
+  .toc-mini,.step-tags{display:none}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#isi">Lewati ke isi</a>
+<div id="progress" aria-hidden="true"></div>
+<div class="bg-grid" aria-hidden="true"></div>
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#pengenalan" aria-label="Kembali ke awal panduan">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#a5f3fc" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 16.5 9 10l3 2.5L20 6"/><path d="M4 20h16"/><path d="M9 20v-4"/>
+        </svg>
+      </span>
+      <span>
+        <small>Booth AI Studio</small>
+        <b>Panduan Interaktif</b>
+      </span>
+    </a>
+    <div class="topbar-actions">
+      <a class="btn btn-primary" href="https://imaging.apologets.com" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3h7v7"/><path d="M21 3l-9 9"/><path d="M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg>
+        <span>Buka Workspace</span>
+      </a>
+      <button class="btn" id="printBtn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>
+        <span>Cetak / Simpan PDF</span>
+      </button>
+      <button class="btn only-mobile" id="menuBtn" type="button" aria-controls="toc" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <span>Daftar Isi</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="toc" aria-label="Daftar isi panduan">
+    <nav class="toc-card">
+      <div class="toc-head">
+        <p>Daftar Isi</p>
+        <span>7 langkah · 3 diagram · 1 checklist</span>
+      </div>
+      <ol id="tocList">
+        <li><a href="#pengenalan"><span class="num">00</span><span>Pengenalan &amp; alur</span></a></li>
+        <li><a href="#langkah-01"><span class="num">01</span><span>Proyek &amp; ukuran booth</span></a></li>
+        <li><a href="#langkah-02"><span class="num">02</span><span>Pilih referensi &amp; Style DNA</span></a></li>
+        <li><a href="#langkah-03"><span class="num">03</span><span>Upload &amp; kategorisasi aset</span></a></li>
+        <li><a href="#langkah-04"><span class="num">04</span><span>Susun kanvas 2D</span></a></li>
+        <li><a href="#langkah-05"><span class="num">05</span><span>Pencahayaan &amp; suasana</span></a></li>
+        <li><a href="#langkah-06"><span class="num">06</span><span>AI Render Studio &amp; preservation</span></a></li>
+        <li><a href="#langkah-07"><span class="num">07</span><span>Checklist &amp; troubleshooting</span></a></li>
+        <li><a href="#troubleshooting"><span class="num">!</span><span>Troubleshooting lanjutan</span></a></li>
+      </ol>
+      <div class="toc-foot">
+        <b>Lompatan cepat:</b> gunakan <span class="code">Cetak / Simpan PDF</span> untuk menyimpan panduan ini.
+        <div class="toc-mini">
+          <span>Bahasa: Indonesia</span>
+          <span>Label UI: otentik</span>
+          <span>Offline: ya</span>
+        </div>
+      </div>
+    </nav>
+  </aside>
+
+  <main class="content" id="isi">
+    <div class="scrim" id="scrim" hidden></div>
+
+    <!-- ============================================================
+         SECTION 1 — HERO & PENGENALAN
+         ============================================================ -->
+    <section class="section" id="pengenalan" aria-labelledby="hero-title">
+      <input type="text" id="globalSearch" placeholder="Cari dalam panduan..." class="mb-4 w-full rounded-xl border border-white/10 bg-slate-900/50 p-3 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none" onkeyup="searchGuide()">
+      <div class="hero">
+        <p class="eyebrow"><span class="dot" aria-hidden="true"></span> Panduan interaktif · Booth AI Studio · v1.0</p>
+        <h1 id="hero-title">Dari foto barang sampai booth pameran yang <em>fotoreal</em>.</h1>
+        <p class="lede">
+          <code>imaging.apologets.com</code> membantu Anda merancang booth pameran dengan skala nyata, lalu
+          menggabungkan referensi gaya, aset, denah kanvas, dan pencahayaan menjadi satu render PNG yang siap
+          dipasang, dipresentasikan, atau dicetak. Panduan ini mengantarkan Anda berurutan—dari akun sampai
+          <strong>Generate Final PNG</strong>—dengan label tombol dan field yang benar-benar ada di aplikasi.
+        </p>
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href="#langkah-01">Mulai dari Langkah 01</a>
+          <a class="btn" href="https://imaging.apologets.com" target="_blank" rel="noopener">Buka Workspace ↗</a>
+          <button class="btn" id="printBtn2" type="button">Cetak / Simpan PDF</button>
+        </div>
+        <div class="meta-row">
+          <span class="pill"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> <b>5–10 menit</b> per siklus render</span>
+          <span class="pill"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 16.5 9 10l3 2.5L20 6"/><path d="M4 20h16"/></svg> <b>0 aset → PNG final</b></span>
+          <span class="pill"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg> <b>Pemula → perancang exhibition</b></span>
+        </div>
+
+        <div class="signals">
+          <article class="signal">
+            <div class="s-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16.5 9 10l3 2.5L20 6"/><path d="M4 20h16"/></svg>
+            </div>
+            <h3>1. Style DNA</h3>
+            <p>Referensi gaya mengekstrak <code>prompt_blueprint</code>: arsitektur, material, pencahayaan, dan sudut kamera. Invariant <b>Brand-Clean</b> melarang ikutan logo, URL, atau teks pihak ketiga.</p>
+          </article>
+          <article class="signal">
+            <div class="s-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 4v16"/></svg>
+            </div>
+            <h3>2. Peta Spasial 2D</h3>
+            <p>Kanvas menentukan posisi kiri-kanan, kedalaman, dan lapisan (<span class="mono">z_index</span>). Compiler menerjemahkannya menjadi <b>5 zona horizontal</b> dan <b>6 zona fisik</b>.</p>
+          </article>
+          <article class="signal">
+            <div class="s-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 8h14"/><path d="M7 21h10"/><path d="M8 8v6a4 4 0 0 0 8 0V8"/></svg>
+            </div>
+            <h3>3. Pencahayaan</h3>
+            <p>Empat preset suasana—<b>Expo Daylight</b>, <b>Warm Boutique</b>, <b>Dramatic Spotlight</b>, <b>Neon Futuristic</b>—plus slider <b>Intensity</b>, <b>Warmth</b>, dan <b>Ambience</b>.</p>
+          </article>
+          <article class="signal">
+            <div class="s-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 21 8v8l-9 5-9-5V8l9-5Z"/><path d="m3 8 9 5 9-5"/><path d="M12 12v8"/></svg>
+            </div>
+            <h3>4. Prompt &amp; Preservation</h3>
+            <p>Prompt formula, <b>Enhance Prompt (Hermes)</b>, dan <b>Strict Object Preservation</b> 0–100 menentukan seberapa besar AI boleh menafsirkan—atau harus mengunci.</p>
+          </article>
+        </div>
+
+        <div class="callout important" style="margin-top:20px">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><path d="M12 17.2v.1"/></svg>
+          <div class="ctext"><strong>AI tidak menebak secara acak.</strong> AI membaca <em>kombinasi</em> empat sinyal di atas. Kalau satu sinyal kosong—misalnya tidak ada referensi atau tidak ada aset terpasang—hasilnya akan melayang dalam interpretasi. Checklist di Langkah 07 menguji keempatnya sebelum Anda menekan <strong>Generate Final PNG</strong>.</div>
+        </div>
+
+        <!-- DIAGRAM 1: PIPELINE -->
+        <div class="svg-frame">
+          <div class="svg-scroll">
+            <svg viewBox="0 0 1000 430" role="img" aria-labelledby="pipeline-title pipeline-desc" style="min-width:880px">
+              <title id="pipeline-title">Alur end-to-end Booth AI Studio</title>
+              <desc id="pipeline-desc">Enam tahap: pilih referensi, unggah dan klasifikasi aset, susun kanvas dua dimensi, atur pencahayaan dan preservation, enhance prompt, lalu render PNG akhir.</desc>
+              <defs>
+                <marker id="arrowCyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0 10 5 0 10Z" fill="#22d3ee"/>
+                </marker>
+                <marker id="arrowViolet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0 10 5 0 10Z" fill="#8b5cf6"/>
+                </marker>
+                <marker id="arrowFuchsia" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0 10 5 0 10Z" fill="#e879f9"/>
+                </marker>
+                <marker id="arrowEmerald" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0 10 5 0 10Z" fill="#34d399"/>
+                </marker>
+              </defs>
+
+              <rect x="12" y="12" width="976" height="406" rx="24" fill="rgba(2,6,23,.35)" stroke="rgba(148,163,184,.14)"/>
+              <text x="42" y="46" fill="#94a3b8" font-size="12" font-weight="700" letter-spacing="1.6">ALUR END-TO-END · 5–10 MENIT PER SIKLUS</text>
+
+              <!-- row 1 -->
+              <g>
+                <rect x="22" y="62" width="286" height="122" rx="18" fill="rgba(15,23,42,.94)" stroke="rgba(34,211,238,.55)"/>
+                <circle cx="64" cy="98" r="19" fill="rgba(34,211,238,.16)" stroke="#22d3ee"/>
+                <text x="64" y="103" fill="#a5f3fc" font-size="13" font-weight="800" text-anchor="middle">01</text>
+                <text x="92" y="94" fill="#f8fafc" font-size="17" font-weight="700">Pilih Referensi</text>
+                <text x="92" y="114" fill="#a5f3fc" font-size="11.5">Style DNA · Brand-Clean</text>
+                <text x="44" y="136" fill="#94a3b8" font-size="11">5 dimensi taksonomi + filter</text>
+                <text x="44" y="152" fill="#94a3b8" font-size="11">Pencahayaan &amp; pencarian</text>
+              </g>
+              <g>
+                <rect x="357" y="62" width="286" height="122" rx="18" fill="rgba(15,23,42,.94)" stroke="rgba(139,92,246,.55)"/>
+                <circle cx="399" cy="98" r="19" fill="rgba(139,92,246,.18)" stroke="#8b5cf6"/>
+                <text x="399" y="103" fill="#ddd6fe" font-size="13" font-weight="800" text-anchor="middle">02</text>
+                <text x="427" y="94" fill="#f8fafc" font-size="17" font-weight="700">Unggah &amp; Klasifikasi</text>
+                <text x="427" y="114" fill="#c4b5fd" font-size="11.5">8 kategori · 6 zona fisik</text>
+                <text x="379" y="136" fill="#94a3b8" font-size="11">Deteksi AI + P × L × T cm</text>
+                <text x="379" y="152" fill="#94a3b8" font-size="11">Review &amp; override manual</text>
+              </g>
+              <g>
+                <rect x="692" y="62" width="286" height="122" rx="18" fill="rgba(15,23,42,.94)" stroke="rgba(232,121,249,.55)"/>
+                <circle cx="734" cy="98" r="19" fill="rgba(232,121,249,.16)" stroke="#e879f9"/>
+                <text x="734" y="103" fill="#f5d0fe" font-size="13" font-weight="800" text-anchor="middle">03</text>
+                <text x="762" y="94" fill="#f8fafc" font-size="17" font-weight="700">Susun Kanvas 2D</text>
+                <text x="762" y="114" fill="#f5d0fe" font-size="11.5">5 zona horizontal · z-index</text>
+                <text x="714" y="136" fill="#94a3b8" font-size="11">Posisi, rotasi, flip, layer</text>
+                <text x="714" y="152" fill="#94a3b8" font-size="11">Snap · grid 10 cm · nudge</text>
+              </g>
+
+              <!-- row 2 -->
+              <g>
+                <rect x="22" y="270" width="286" height="122" rx="18" fill="rgba(15,23,42,.94)" stroke="rgba(34,211,238,.55)"/>
+                <circle cx="64" cy="306" r="19" fill="rgba(34,211,238,.16)" stroke="#22d3ee"/>
+                <text x="64" y="311" fill="#a5f3fc" font-size="13" font-weight="800" text-anchor="middle">04</text>
+                <text x="92" y="302" fill="#f8fafc" font-size="17" font-weight="700">Pencahayaan</text>
+                <text x="92" y="322" fill="#a5f3fc" font-size="11.5">4 preset · 3 slider</text>
+                <text x="44" y="344" fill="#94a3b8" font-size="11">Intensity · Warmth · Ambience</text>
+                <text x="44" y="360" fill="#94a3b8" font-size="11">Sinkron Cahaya dari referensi</text>
+              </g>
+              <g>
+                <rect x="357" y="270" width="286" height="122" rx="18" fill="rgba(15,23,42,.94)" stroke="rgba(139,92,246,.55)"/>
+                <circle cx="399" cy="306" r="19" fill="rgba(139,92,246,.18)" stroke="#8b5cf6"/>
+                <text x="399" y="311" fill="#ddd6fe" font-size="13" font-weight="800" text-anchor="middle">05</text>
+                <text x="427" y="302" fill="#f8fafc" font-size="17" font-weight="700">Enhance Prompt</text>
+                <text x="427" y="322" fill="#c4b5fd" font-size="11.5">Hermes · negative prompt</text>
+                <text x="379" y="344" fill="#94a3b8" font-size="11">Compile spatial + reference</text>
+                <text x="379" y="360" fill="#94a3b8" font-size="11">Periksa hasil sebelum render</text>
+              </g>
+              <g>
+                <rect x="692" y="270" width="286" height="122" rx="18" fill="rgba(15,23,42,.98)" stroke="rgba(52,211,153,.6)"/>
+                <circle cx="734" cy="306" r="19" fill="rgba(52,211,153,.16)" stroke="#34d399"/>
+                <text x="734" y="311" fill="#a7f3d0" font-size="13" font-weight="800" text-anchor="middle">06</text>
+                <text x="762" y="302" fill="#f8fafc" font-size="17" font-weight="700">Render PNG Akhir</text>
+                <text x="762" y="322" fill="#a7f3d0" font-size="11.5">Strict preservation · download</text>
+                <text x="714" y="344" fill="#94a3b8" font-size="11">Generate Final PNG → unduh</text>
+                <text x="714" y="360" fill="#94a3b8" font-size="11">Cek Before–After &amp; riwayat</text>
+              </g>
+
+              <!-- arrows -->
+              <path d="M312 123h36" stroke="#22d3ee" stroke-width="2" fill="none" marker-end="url(#arrowCyan)"/>
+              <path d="M647 123h36" stroke="#8b5cf6" stroke-width="2" fill="none" marker-end="url(#arrowViolet)"/>
+              <path d="M835 184c0 46-62 70-150 70h-260" stroke="#22d3ee" stroke-width="2" fill="none" marker-end="url(#arrowCyan)"/>
+              <path d="M312 331h36" stroke="#22d3ee" stroke-width="2" fill="none" marker-end="url(#arrowCyan)"/>
+              <path d="M647 331h36" stroke="#8b5cf6" stroke-width="2" fill="none" marker-end="url(#arrowViolet)"/>
+              <path d="M835 331h36" stroke="#34d399" stroke-width="2" fill="none" marker-end="url(#arrowEmerald)"/>
+
+              <text x="500" y="414" fill="#64748b" font-size="10.5" text-anchor="middle">Setiap tahap menyimpan konteksnya: referensi, manifest 2D, slider pencahayaan, preservation, dan prompt.</text>
+            </svg>
+          </div>
+        </div>
+        <div class="svg-cap">
+          <span class="n">1</span>
+          <span><b>Gambar 1 — Alur end-to-end.</b> Enam tahap ini mengikuti aliran data nyata: referensi menyimpan <code>Style DNA</code>, aset menghasilkan manifest 2D, dan render menggabungkan semuanya ke dalam satu prompt.</span>
+        </div>
+
+        <div class="grid-3" style="margin-top:26px">
+          <div class="card">
+            <div class="row between" style="margin-bottom:8px">
+              <h3 style="margin:0">Yang perlu Anda siapkan</h3>
+              <span class="chip cyan">prasyarat</span>
+            </div>
+            <ul class="tiny" style="margin-bottom:0">
+              <li>Akun Booth AI Studio (kredensial dari administrator).</li>
+              <li>Denah booth: panjang (P), lebar (L), tinggi (T) dalam cm.</li>
+              <li>Daftar barang/furnitur beserta ukuran fisiknya.</li>
+              <li>1–3 referensi visual dengan pencahayaan dan gaya yang Anda inginkan.</li>
+              <li>Target hasil: foto pameran, presentasi klien, atau unduhan cetak.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <div class="row between" style="margin-bottom:8px">
+              <h3 style="margin:0">Cara membaca panduan ini</h3>
+              <span class="chip violet">3 peran</span>
+            </div>
+            <div class="stack" style="gap:10px">
+              <p class="tiny" style="margin:0"><b>Pemula:</b> jalankan Langkah 01–07 berurutan. Jangan lewat checklist sebelum generate.</p>
+              <p class="tiny" style="margin:0"><b>Desainer:</b> gunakan Langkah 04 dan 06 sebagai preset kerja; checklist sebagai QA final.</p>
+              <p class="tiny" style="margin:0"><b>Klien/kerja sama:</b> bagikan tautan ini atau cetak PDF; setiap istilah teknis punya penjelasan.</p>
+            </div>
+          </div>
+          <div class="card">
+            <div class="row between" style="margin-bottom:8px">
+              <h3 style="margin:0">Estimasi waktu</h3>
+              <span class="chip fuchsia">5–10 menit</span>
+            </div>
+            <table style="min-width:0;font-size:12px">
+              <tbody>
+                <tr><td style="width:42%">Setup proyek &amp; aset</td><td>2–4 menit</td></tr>
+                <tr><td>Susun &amp; periksa kanvas</td><td>2–3 menit</td></tr>
+                <tr><td>Enhance &amp; render</td><td>1–3 menit</td></tr>
+                <tr><td>Iterasi &amp; unduh</td><td>tergantung hasil</td></tr>
+              </tbody>
+            </table>
+            <p class="tiny" style="margin:8px 0 0">Render API eksternal bisa lebih lama saat antrean padat. Panel menampilkan status dan waktu render.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+<!-- ============================================================
+         LANGKAH 01 — PROJEK & UKURAN BOOTH
+         ============================================================ -->
+    <section class="section" id="langkah-01" aria-labelledby="step1-title">
+      <div class="step-head">
+        <div class="step-badge" aria-hidden="true"><span>Langkah</span><b>01</b></div>
+        <div>
+          <p class="section-kicker">Langkah 01 · Fondasi</p>
+          <h2 id="step1-title">Login, membuat proyek, dan menentukan ukuran booth</h2>
+          <p class="step-sub">
+            Sebelum ada render, Booth AI Studio perlu tahu <em>di mana</em> booth Anda berada dan <em>seberapa besar</em>.
+            Dua hal ini mengubah skala seluruh kanvas: satu-satunya ruang kerja digital, posisi aset, dan angka
+            sentimeter yang Anda terima di akhir.
+          </p>
+          <div class="step-tags">
+            <span class="chip cyan">waktu 5–10 menit</span>
+            <span class="chip">prasyarat: akun</span>
+            <span class="chip violet">output: 1 proyek + 1 denah</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="lede">
+        Langkah ini sengaja terlihat mendasar. Tapi semua kesalahan skala di langkah 04 biasanya sudah ditentukan
+        di sini: jika <code>Panjang (P)</code>, <code>Lebar (L)</code>, dan <code>Tinggi (T)</code> tidak realistis,
+        maka kursi, meja resepsionis, dan produk kemasan akan ikut salah proporsi—baik di kanvas maupun di PNG final.
+      </p>
+
+      <div class="callout important">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><path d="M12 17.2v.1"/></svg>
+        <div class="ctext"><strong>Sebelum mulai:</strong> gunakan akun yang diberikan administrator aplikasi. Jangan membagikan password. Panduan ini tidak meminta kredensial apa pun; jangan mengetikkan email/password ke halaman ini.</div>
+      </div>
+
+      <h3>1.1 Masuk ke aplikasi</h3>
+      <div class="stack">
+        <div class="card">
+          <h4>a. Buka halaman masuk</h4>
+          <p>Buka <span class="code">https://imaging.apologets.com/login</span>. Form memakai dua field:</p>
+          <table>
+            <thead><tr><th style="width:24%">Field</th><th style="width:22%">Isi</th><th>Catatan</th></tr></thead>
+            <tbody>
+              <tr><td><b>Email</b></td><td>alamat akun</td><td>Satu akun per orang; jangan memakai akun bersama untuk proyek rahasia.</td></tr>
+              <tr><td><b>Password</b></td><td>kata sandi</td><td>Diinput di browser, tidak disimpan di panduan ini.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h4>b. Klik <span class="code">Login</span></h4>
+          <p>Setelah berhasil, aplikasi menyimpan sesi di browser dan membawa Anda ke area aplikasi. Jika muncul <b>“Login failed”</b>:</p>
+          <ul>
+            <li>Periksa ejaan email dan password; klik <span class="code">Login</span> sekali lagi.</li>
+            <li>Pastikan tidak ada spasi tersisa di awal/akhir email.</li>
+            <li>Coba jendela/ mode browser lain atau bersihkan cookie situs jika sesi lama macet.</li>
+            <li>Jika masih gagal, hubungi administrator akun—jangan mencoba kombinasi password berulang-ulang.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>c. Kenali peta layar yang akan Anda pakai</h4>
+          <div class="grid-3">
+            <div>
+              <p class="tiny" style="margin:0 0 4px"><b>Dashboard</b></p>
+              <p class="tiny" style="margin:0">Daftar project, tombol <b>Buat project booth</b>, dan status backend/database.</p>
+            </div>
+            <div>
+              <p class="tiny" style="margin:0 0 4px"><b>Workspace</b></p>
+              <p class="tiny" style="margin:0">Kolom kiri: toolbar, kanvas, lighting, preview referensi, tray aset, AI Render Studio. Kolom kanan: Inspector.</p>
+            </div>
+            <div>
+              <p class="tiny" style="margin:0 0 4px"><b>Panel aset</b></p>
+              <p class="tiny" style="margin:0">Form upload, filter kategori, kartu aset, dan tombol <b>Edit</b> untuk kategori/zona.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <h3>1.2 Buat proyek baru</h3>
+      <p>Pada dashboard, klik <b>Buat project booth</b>. Form ini meminta nama, ukuran, dan tipe bukaan. Urutan yang disarankan:</p>
+      <ol>
+        <li><b>Nama project</b> — gunakan nama yang mudah dicari, misalnya <i>“BUMN Expo 2026 — Hall C”</i>. Boleh dikosongkan; sistem memakai <b>“Booth Tanpa Judul”</b>.</li>
+        <li><b>Ukuran booth</b> — pilih preset atau <b>Custom</b>. Preset mengisi tiga angka sekaligus dan langsung mengubah ringkasan luas/volume.</li>
+        <li><b>Tipe bukaan</b> — pilih sesuai akses venue, bukan sekadar selera. Ini menentukan sisi yang tidak berdinding.</li>
+        <li>Periksa ringkasan <b>luas lantai m² · volume m³ · keliling bukaan m</b> sebelum menekan <b>Buat project</b>.</li>
+      </ol>
+
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:16%">Preset</th><th style="width:24%">Ukuran</th><th style="width:18%">Luas lantai</th><th>Kapan cocok</th></tr></thead>
+            <tbody>
+              <tr><td><b>3 × 3 m</b><br><span class="dim">300 × 300 × 250 cm</span></td><td>300 × 300 × 250 cm</td><td>9,0 m²</td><td>Booth kecil: kios, riset, produk ritel, presentasi cepat. Cocok untuk 6–12 aset.</td></tr>
+              <tr><td><b>3 × 6 m</b><br><span class="dim">300 × 600 × 250 cm</span></td><td>300 × 600 × 250 cm</td><td>18,0 m²</td><td>Booth panjang: showroom, pameran kuliner, demo line. Butuh jalur pejalan kaki yang jelas.</td></tr>
+              <tr><td><b>6 × 6 m</b><br><span class="dim">600 × 600 × 300 cm</span></td><td>600 × 600 × 300 cm</td><td>36,0 m²</td><td>Booth besar: standar penuh, dua zona, area demo + area produk. Perlu aset lebih banyak.</td></tr>
+              <tr><td><b>Custom</b><br><span class="dim">P × L × T sendiri</span></td><td>50–3000 cm (P/L)<br>100–800 cm (T)</td><td>P × L</td><td>Ukuran venue atau lokasi yang sudah ditetapkan. Pastikan bukan 0 dan wajar.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="table-note">Angka preset adalah contoh dari form; tinggi 250/300 cm dipilih agar proporsi standar. Untuk venue dengan langit terbuka atau atap tinggi, gunakan Custom dan sesuaikan T.</p>
+
+      <h4>Mengisi dimensi: Panjang (P), Lebar (L), Tinggi (T)</h4>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Cara mengukur yang konsisten</h4>
+          <ul>
+            <li><b>Panjang (P)</b> — dimensi terpanjang sisi yang berhadapan dengan audiens/penonton. Ukur di lantai, dari dinding dalam ke dinding dalam.</li>
+            <li><b>Lebar (L)</b> — dimensi sisi samping, tegak lurus P. Ukur di lantai, sejajar dengan P.</li>
+            <li><b>Tinggi (T)</b> — dari lantai ke atap/fascia/standing ceiling. Ukur di 2–3 titik dan pakai nilai yang paling wajar.</li>
+            <li>Gunakan satu satuan <b>sentimeter (cm)</b>. Jangan mencampur meter dan cm.</li>
+            <li>Nama field mengikuti UI: <b>Panjang (P)</b>, <b>Lebar (L)</b>, <b>Tinggi (T)</b>. P dan L adalah dua sisi horizontal yang tegak lurus; ikuti denah Anda, bukan urutan huruf.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Kenapa ini menentukan segalanya</h4>
+          <p>Kanvas memakai skala virtual <b>860 px</b> untuk lebar efektif booth. Artinya:</p>
+          <p class="mono" style="font-size:12px;background:rgba(34,211,238,.08);border:1px solid rgba(34,211,238,.2);padding:8px 10px;border-radius:10px">px per cm = 860 ÷ P (dalam cm)</p>
+          <p class="tiny" style="margin:8px 0 0">Untuk P = 300 cm, 1 cm ≈ 2,87 px. Untuk P = 600 cm, 1 cm ≈ 1,43 px. Semua objek mewarisi skala ini; jika P salah, objek tampak terlalu besar/kecil meski dimensi aset Anda benar.</p>
+        </div>
+      </div>
+
+      <div class="callout common">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+        <div class="ctext"><strong>Kesalahan umum:</strong> membuat project 3 × 3 m lalu menaruh aset ukuran 6 × 6 m tanpa menyesuaikan. Akan terasa “terlalu kecil” di kanvas, tetapi saat dirender skalanya tetap ikut—hasilnya booth padat dan tidak masuk akal. Lebih baik mulai 3 × 6 m atau 6 × 6 m, lalu kecilkan.</div>
+      </div>
+
+      <h3>1.3 Tipe bukaan: memilih sisi yang terbuka</h3>
+      <p>Tipe bukaan menentukan sisi yang tidak berdinding dan memengaruhi latar, sudut kamera, serta bagaimana pandangan pembeli masuk. Pilih berdasarkan akses kendaraan/kerja dan posisi pintu venue.</p>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:16%">Tipe</th><th style="width:22%">Sisi terbuka</th><th>Gaya &amp; kesan</th><th>Catatan praktis</th></tr></thead>
+            <tbody>
+              <tr><td><b>Inline</b></td><td>1 sisi (depan)</td><td>Struktur paling simetris; panduan dari satu arah. Cocok untuk kios, counter, booth jangka pendek.</td><td>Perlu backdrop bersih di sisi tersembunyi.</td></tr>
+              <tr><td><b>Corner</b></td><td>2 sisi (depan + kanan)</td><td>Memanfaatkan sudut ruang; cocok untuk area busy atau lahan sempit.</td><td>Pastikan tidak terhalang prasaran/pagar.</td></tr>
+              <tr><td><b>Peninsula</b></td><td>3 sisi (depan + kiri + kanan)</td><td>Lebih ikonik; sepertinya menonjol ke ruang publik. Cocok untuk brand statement.</td><td>Perlu ruang di kedua sisi untuk arus orang.</td></tr>
+              <tr><td><b>Island</b></td><td>4 sisi</td><td>Terangkat/terpisah dari dinding; mahal secara struktur dan kreatif.</td><td>Perlu akses 4 sisi untuk instalasi dan keselamatan.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="table-note">Catatan: <b>Tipe bukaan</b> di form proyek berbeda dari dimensi <b>Layout</b> di galeri referensi. Tipe bukaan = bentuk proyek Anda (Inline/Corner/Peninsula/Island). Layout = gaya/arsitektur referensi yang dipilih di Langkah 02, dan daftar refensinya juga memuat Double-Decker, Kiosk, dan Outdoor.</p>
+
+      <div class="callout tip">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v18"/><path d="M5 8h14"/><path d="M7 21h10"/></svg>
+        <div class="ctext"><strong>Tips Pro:</strong> sebelum membuat proyek baru, tulis tiga angka di kertas: P, L, T, dan “sisi bukaan mana yang menghadap penonton”. Jika venue baru dikonfirmasi beberapa hari later, buat project baru dengan nama yang jelas (misal <i>“— rev 2”</i>) daripada mengubah ukuran di tengah proses.</div>
+      </div>
+
+      <h3>1.4 Setelah proyek dibuat: apa yang muncul</h3>
+      <p>Anda masuk ke workspace dengan tiga area utama. Jangan panik—Anda tidak perlu mengsematnya sekaligus.</p>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:22%">Area</th><th style="width:26%">Label UI</th><th>Fungsi singkat</th></tr></thead>
+            <tbody>
+              <tr><td>Toolbar atas</td><td><span class="code">Undo</span> · <span class="code">Redo ↷</span> · <span class="code">Grid</span> · <span class="code">Snap</span> · <span class="code">Simpan</span> · <span class="code">Export PDF Layout</span> · <span class="code">Preview 3 Peta</span></td><td>Kontrol kanvas, status penyimpanan, dan ekspor desain.</td></tr>
+              <tr><td>Kanvas</td><td><span class="code">+ Kanvas</span> · drag kartu</td><td>Area kerja 2D tempat aset diletakkan.</td></tr>
+              <tr><td>Lighting</td><td><b>Live Lighting &amp; Ambience</b></td><td>4 preset mood + 3 slider yang langsung memengaruhi preview.</td></tr>
+              <tr><td>Preview referensi</td><td><span class="code">Ganti</span> · <span class="code">Hapus</span> · <span class="code">Sinkron Cahaya</span></td><td>Bar referensi aktif dan tombol sinkronisasi pencahayaan.</td></tr>
+              <tr><td>Tray aset</td><td>Judul <b>Aset siap ditempatkan</b> · <span class="code">+ Kanvas</span></td><td>Daftar aset yang bisa ditarik atau ditambahkan ke kanvas.</td></tr>
+              <tr><td>Inspector</td><td><b>Inspector</b></td><td>X/Y, Width/Height, Scale, Rotation, micro-nudge, layer, flip, lock, duplikat, hapus.</td></tr>
+              <tr><td>Render</td><td><b>AI Render Studio</b></td><td>Prompt, Strict Object Preservation, Enhance Prompt, Generate Final PNG, download, riwayat.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="callout note">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>
+        <div class="ctext"><strong>Yang belum tersedia:</strong> pada versi ini, deskripsi kanvas menyebut pengaturan presisi (drag-drop, micro-nudge, layer, lock position) sebagai bagian dari fase berikutnya. Namun di workspace aktual, toolbar dan Inspector sudah menyediakan kontrol tersebut. Panduan ini mengikuti UI yang Anda lihat, bukan rencana tercatat.</div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         LANGKAH 02 — REFERENSI & STYLE DNA
+         ============================================================ -->
+    <section class="section" id="langkah-02" aria-labelledby="step2-title">
+      <div class="step-head">
+        <div class="step-badge" aria-hidden="true"><span>Langkah</span><b>02</b></div>
+        <div>
+          <p class="section-kicker">Langkah 02 · Gaya &amp; identitas</p>
+          <h2 id="step2-title">Memilih referensi gaya dan membaca Style DNA</h2>
+          <p class="step-sub">
+            Referensi bukan foto yang diwajibkan muncul ulang. Ia adalah <b>sistem kontras</b>: arsitektur, material,
+            pencahayaan, dan sudut kamera. Anda memilih kemiripan yang diinginkan, lalu <b>Terapkan Referensi</b>
+            menjadikannya <b>Style DNA</b> untuk proyek.
+          </p>
+          <div class="step-tags">
+            <span class="chip cyan">9 gaya</span>
+            <span class="chip violet">7 layout</span>
+            <span class="chip fuchsia">5 struktur · 8 industri · 4 ukuran</span>
+            <span class="chip emerald">1 klik terapkan</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="lede">
+        Prinsip paling penting: <strong>jangan memilih referensi dengan logo atau teks besar</strong>. Jika foto
+        tersebut berisi merek lain, meski hanya sebagai latar, risiko ikut terbawa lebih tinggi. Gunakan referensi
+        untuk <em>kesan</em>, bukan untuk <em>identitas merek</em>. Merek Anda ditulis sendiri di prompt.
+      </p>
+
+      <h3>2.1 Membuka galeri referensi</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Jalur cepat</h4>
+          <ol>
+            <li>Di bawah kanvas, cari <b>Selected Reference Preview Bar</b>.</li>
+            <li>Jika masih kosong, tombol <b>Pilih Referensi</b> membuka galeri.</li>
+            <li>Jika sudah ada referensi, klik <b>Ganti</b> untuk membuka galeri dan mengganti.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h4>Yang dilihat galeri</h4>
+          <p>Judul modal: <b>Pilih Referensi</b>. Subtitle menunjukkan jumlah referensi kurasi, misalnya “N referensi kurasi · klik kartu untuk menerapkan ke Base Kanvas”. Setiap kartu menampilkan thumbnail, gaya primer, tag sekunder maksimal 3, caption, dan tombol <b>Terapkan Referensi</b>.</p>
+          <p class="tiny" style="margin:8px 0 0">Tombol tutup: <b>✕ Tutup</b>. Saat sedang diterapkan, kartu menampilkan <b>“Menerapkan…”</b> / <b>“⏳ Menerapkan…”</b> dan mencegah klik ganda.</p>
+        </div>
+      </div>
+
+      <h3>2.2 Lima dimensi filter &amp; pencarian</h3>
+      <p>Area atas modal berisi dua baris kontrol. Baris pertama adalah pilihan gaya (pills dengan hitungan referensi). Baris kedua adalah lima filter dimensi, pencahayaan, pencarian, dan reset.</p>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:18%">Kontrol</th><th style="width:20%">Nilai</th><th>Cara pakai</th></tr></thead>
+            <tbody>
+              <tr><td><b>Style</b> (pills)</td><td>9 gaya + <b>Semua</b></td><td>Klik satu gaya untuk memfilter; hitungan di samping menunjukkan referensi approved. <b>Semua</b> membuka seluruh koleksi.</td></tr>
+              <tr><td><b>Layout</b></td><td>7 layout</td><td>Filter bentuk/arsitektur: Inline, Corner, Peninsula, Island, Double-Decker, Kiosk, Outdoor.</td></tr>
+              <tr><td><b>Struktur</b></td><td>5 struktur</td><td>Filter konstruksi: full canopy, open backdrop, hanging rigging, curved organic, container modular.</td></tr>
+              <tr><td><b>Industri</b></td><td>8 industri</td><td>Filter konteks: government/SOE, tech/startup, F&B, automotive, property, fashion/beauty, health/pharma, retail/SME.</td></tr>
+              <tr><td><b>Ukuran</b></td><td>4 ukuran</td><td>Mini 4–9 m², Medium 12–24 m², Large 36–54 m², Pavilion &gt;54 m².</td></tr>
+              <tr><td><b>Pencahayaan</b></td><td>Daftar preset</td><td>Filter referensi berdasarkan profil pencahayaan. Hanya empat profil yang bisa langsung disinkronkan ke panel kanvas.</td></tr>
+              <tr><td><b>Pencarian</b></td><td>Teks bebas</td><td>Placeholder: <b>“Cari caption, tag, atau blueprint… (300 ms)”</b>. Pencarian menunggu 300 ms setelah berhenti mengetik.</td></tr>
+              <tr><td><b>Reset Filter</b></td><td>—</td><td>Meregalkan style, layout, struktur, industri, ukuran, pencahayaan, dan pencarian.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="table-note">Filter bukan wajib. Kombinasi terlalu sempit sering menghasilkan <b>“Tidak ada referensi dengan filter ini”</b>. Kalau kosong, longgarkan satu filter pada satu waktu, atau klik <b>Reset Filter</b>.</p>
+
+      <h3>2.3 Seluruh gaya (9)</h3>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:20%">Style</th><th style="width:26%">Nama Indonesia</th><th>Karakter &amp; kandidat industri</th></tr></thead>
+            <tbody>
+              <tr><td><b>eco_wood</b></td><td>Eco-Wood / Natural</td><td>Kayu api, daur ulang, tekstur alami, natural light. Cocok: BUMN/ekologis, properti, F&B, retail berketerlanjutan.</td></tr>
+              <tr><td><b>modern_geometric</b></td><td>Modern Geometris / Korporat</td><td>Panel geometris, linier tajam, netral, corporate. Cocok: korporat, teknologi, property, kesehatan.</td></tr>
+              <tr><td><b>tech_futuristic</b></td><td>Teknologi &amp; Futuristik</td><td>Ruang terbuka, panel matte, aksen LED, futuristik. Cocok: startup, R&amp;D, otomotif, gaming.</td></tr>
+              <tr><td><b>minimalist_scandi</b></td><td>Minimalis / Skandinavia</td><td>Putih/abu, kayu terang, detail minimal, ruang tenang. Cocok: konsep produk, fashion, kesehatan, properti.</td></tr>
+              <tr><td><b>luxury_boutique</b></td><td>Luxury / Butik VIP</td><td>Marmer, kaca, emas/perak, pencahayaan lembut, premium. Cocok: kosmetik, fashion, properti premium, hiburan.</td></tr>
+              <tr><td><b>industrial_raw</b></td><td>Industrial / Urban</td><td>Besi, beton, bata terbuka, struktur ekspos. Cocok: otomotif, manufaktur, property, kuliner industrial.</td></tr>
+              <tr><td><b>playful_pop</b></td><td>Pop-Art / Kreatif</td><td>Warna berani, geometri main, ilustrasi, playful. Cocok: anak-anak, fashion streetwear, merchandise, event.</td></tr>
+              <tr><td><b>cultural_ethnic</b></td><td>Tradisional / Kultural</td><td>Motif lokal, tekstur kaya, kerajinan, warm. Cocok: BUMN budaya, F&B, fashion, pariwisata.</td></tr>
+              <tr><td><b>modular_r8</b></td><td>Standar Modular R8</td><td>Modular seragam, praktis, mudah diulang. Cocok: pameran besar, staf, seri booth yang seragam.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <h3>2.4 Layout, struktur, industri, ukuran</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Layout (7)</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li><b>Inline / Row (1 Side Open)</b> — baris terbuka satu sisi.</li>
+            <li><b>Corner (2 Sides Open)</b> — sudut, dua sisi terbuka.</li>
+            <li><b>Peninsula / End-Cap (3 Sides Open)</b> — menonjol, tiga sisi.</li>
+            <li><b>Island (4 Sides Open)</b> — terangkat, empat sisi.</li>
+            <li><b>Double-Decker (2-Story)</b> — bertingkat.</li>
+            <li><b>Pop-Up Kiosk / Mall Island</b> — kios ringan di area mal.</li>
+            <li><b>Outdoor / Pavilion</b> — paviliun terbuka/luar ruangan.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Struktur (5)</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li><b>Full Canopy / Fascia</b> — atap/bingkai penuh.</li>
+            <li><b>Open Backdrop / No Roof</b> — latar tanpa atap.</li>
+            <li><b>Hanging Rigging / Ceiling Banner</b> — gantung dari plafon.</li>
+            <li><b>Curved / Organic Architecture</b> — bentuk melengkung.</li>
+            <li><b>Container / Box Modular</b> — kotak/modular.</li>
+          </ul>
+          <h4 style="margin-top:14px">Industri (8)</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li><b>Government &amp; SOE</b> · <b>Technology &amp; Startup</b></li>
+            <li><b>F&amp;B / Cafe &amp; Culinary</b> · <b>Automotive &amp; Machinery</b></li>
+            <li><b>Property &amp; Construction</b> · <b>Fashion &amp; Cosmetics</b></li>
+            <li><b>Healthcare &amp; Pharma</b> · <b>Retail &amp; SME</b></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Ukuran (4)</h4>
+          <div class="table-wrap" style="margin:0">
+            <div class="table-scroll">
+              <table style="min-width:100%;font-size:12px">
+                <thead><tr><th>Kode</th><th>Nama</th><th>Area</th></tr></thead>
+                <tbody>
+                  <tr><td class="mono">size_mini</td><td>Mini</td><td>4–9 m²</td></tr>
+                  <tr><td class="mono">size_medium</td><td>Medium</td><td>12–24 m²</td></tr>
+                  <tr><td class="mono">size_large</td><td>Large</td><td>36–54 m²</td></tr>
+                  <tr><td class="mono">size_pavilion</td><td>Pavilion</td><td>&gt;54 m²</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h4>Cara memilih yang tidak “terlalu” sempit</h4>
+          <p class="tiny" style="margin-bottom:8px">Mulai dengan <b>Style</b> yang paling dekat dengan kesan, lalu <b>Layout</b> yang sesuai site. Jika hasil kosong: buang Industri dulu (paling spesifik), lalu Struktur. Jangan memfilter semuanya pada percobaan pertama.</p>
+          <p class="tiny" style="margin:0">Gunakan pencarian untuk kata kendaual: nama brand, material, “warm”, “glass”, “oak”, atau kata kunci caption. Pencarian membaca caption, tag, dan blueprint.</p>
+        </div>
+      </div>
+
+      <h3>2.5 Apa yang terjadi saat Anda klik <span class="code">Terapkan Referensi</span></h3>
+      <ol>
+        <li>Aplikasi mengirim request <span class="code">POST /projects/{id}/apply-reference</span> dengan <b>reference_id</b>.</li>
+        <li>Server memvalidasi bahwa referensi <b>approved</b>; jika tidak, respons <b>“Referensi tidak valid”</b>.</li>
+        <li>Project Anda menyimpan <b>reference_id</b>. Modal menutup dan bar preview referensi memperbarui thumbnail, caption, gaya, dan tag.</li>
+        <li>Data referensi yang dipakai untuk render: <b>Style DNA</b> (termasuk <b>prompt_blueprint</b>), dimensi taksonomi, dan profil pencahayaan jika ada.</li>
+        <li>Status grounding di panel AI Render Studio berubah. Saat ada aset terpasang, labelnya menjadi <b>“Reference Style DNA + Spatial Zones aktif”</b>; sebelum ada aset, <b>“Reference Style DNA aktif”</b>.</li>
+      </ol>
+
+      <div class="callout important">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><path d="M12 17.2v.1"/></svg>
+        <div class="ctext"><strong>Brand-Clean Invariant (teks asli dari engine):</strong> <i>“Adopt ONLY the booth architecture, materials, structural framing, lighting accents, and camera perspective from the reference style — NEVER copy third-party logos, URLs, or signage text from the reference.”</i><br><br>
+        Artinya: Anda <em>boleh</em> mengambil gaya, tetapi <em>tidak boleh</em> menyalin logo, URL, atau tulisan dari referensi. Menulis teks merek sendiri di prompt adalah cara yang benar dan lebih aman.</div>
+      </div>
+
+      <div class="callout tip">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v18"/><path d="M5 8h14"/><path d="M7 21h10"/></svg>
+        <div class="ctext"><strong>Tips Pro:</strong> pilih referensi dengan <b>satu koncept</b> dan latar bersih. Jika referensi Anda sangat ramai (papan iklan, banyak produk), potong/crop dulu atau pilih referensi lain. Style DNA dari referensi ramai cenderung mewarisi detail yang tidak diinginkan.</div>
+      </div>
+
+      <h3>2.6 Selected Reference Preview Bar: Ganti, Hapus, Sinkron Cahaya</h3>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:18%">Tombol</th><th style="width:22%">Kapan muncul</th><th>Efek &amp; catatan</th></tr></thead>
+            <tbody>
+              <tr><td><b>Ganti</b></td><td>Ada referensi aktif</td><td>Membuka galeri <b>Pilih Referensi</b> untuk mengganti. Tidak menghapus aset atau posisi kanvas.</td></tr>
+              <tr><td><b>Hapus</b></td><td>Ada referensi aktif</td><td>Memutuskan referensi dari proyek. Status grounding turun ke <b>“Spatial Zones aktif × N”</b> atau <b>“Tanpa spatial grounding”</b>.</td></tr>
+              <tr><td><b>Sinkron Cahaya</b></td><td>Hanya jika referensi punya <b>lighting_profile</b> yang terpetakan ke salah satu dari empat preset kanvas</td><td>Menerapkan preset pencahayaan dari referensi ke panel <b>Live Lighting &amp; Ambience</b>. Tombol tidak muncul bila profilnya tidak bisa dipetakan.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="table-note">Jika bar menampilkan <b>“Belum ada — pilih referensi di galeri.”</b>, tombol <b>Pilih Referensi</b> ada di kanan bar tersebut. Saat referensi aktif, thumbnail dan caption ditampilkan; label gaya memakai slug/style name dari taksonomi.</p>
+
+      <div class="callout important">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><path d="M12 17.2v.1"/></svg>
+        <div class="ctext"><strong>Penting:</strong> <b>Sinkron Cahaya</b> hanya mengubah preset pencahayaan, bukan objek, dimensi, atau posisi. Jika barang masih melayang, masalahnya ada di <b>Zona Penempatan</b> atau <b>kanvas</b>, bukan di cahaya.</div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         LANGKAH 03 — UPLOAD & KATEGORISASI ASET
+         ============================================================ -->
+    <section class="section" id="langkah-03" aria-labelledby="step3-title">
+      <div class="step-head">
+        <div class="step-badge" aria-hidden="true"><span>Langkah</span><b>03</b></div>
+        <div>
+          <p class="section-kicker">Langkah 03 · Aset &amp; data fisik</p>
+          <h2 id="step3-title">Mengunggah dan mengategorisasi barang</h2>
+          <p class="step-sub">
+            Setiap aset butuh tiga hal yang tidak bisa ditebak: <b>kategori</b>, <b>Zona Penempatan</b>, dan
+            <b>dimensi fisik P × L × T</b>. <b>Deteksi AI</b> membantu, tetapi Anda yang final. Aset tanpa data
+            yang benar akan menghasilkan objek yang melayang, berubah ukuran, atau tidak bisa diletakkan dengan tepat.
+          </p>
+          <div class="step-tags">
+            <span class="chip cyan">8 kategori</span>
+            <span class="chip violet">6 zona fisik</span>
+            <span class="chip fuchsia">JPG / PNG / WEBP · max 10 MB</span>
+            <span class="chip emerald">1 aset = 1 foto</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="lede">
+        Form ini bukan galeri ubin. Setiap baris adalah data fisik yang akan dipakai compiler untuk membangun
+        spatial manifest. Jadi penting: satu foto per barang, satu kategori, satu zona, dan satu set dimensi
+        yang jujur.
+      </p>
+
+      <h3>3.1 Membuka panel unggah</h3>
+      <p>Di workspace, bagian kanan (atau di bawah kanvas pada layar sempit) berjudul <b>Upload aset item</b>. Form memulai dengan area <b>Foto barang</b> dan tombol <b>✨ Deteksi AI</b>.</p>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:22%">Label UI</th><th style="width:18%">Wajib</th><th>Catatan &amp; batas</th></tr></thead>
+            <tbody>
+              <tr><td><b>Foto barang</b></td><td>Ya</td><td>JPG, PNG, atau WEBP. Maksimum <b>10 MB</b>. Boleh drag &amp; drop atau klik area gambar. Satu file per unggahan.</td></tr>
+              <tr><td><b>✨ Deteksi AI</b></td><td>Tidak</td><td>Menjalankan deteksi ulang untuk foto yang sudah dipilih. Bila auto-detect berjalan otomatis saat file dipilih, tombol ini dipakai untuk mencoba ulang.</td></tr>
+              <tr><td><b>Nama barang</b></td><td>Tidak</td><td>Maksimal 120 karakter. Placeholder contoh: <b>“Kursi Futura”</b>. Jika kosong, nama file dipakai.</td></tr>
+              <tr><td><b>Kategori</b></td><td>Ya</td><td>Salah satu dari 8 kategori. Mengganti kategori juga mengisi zona default kategori tersebut.</td></tr>
+              <tr><td><b>Zona Penempatan</b></td><td>Ya</td><td>Salah satu dari 6 zona. Bisa diubah manual setelah kategori dipilih.</td></tr>
+              <tr><td><b>Dimensi fisik asli</b></td><td>Ya</td><td>Tiga field: <b>Panjang</b>, <b>Lebar</b>, <b>Tinggi</b>, semuanya dalam cm dan harus &gt; 0. Ketiganya wajib.</td></tr>
+              <tr><td><b>Harga satuan (opsional)</b></td><td>Tidak</td><td>Angka rupiah. Dipakai di ringkasan aset; tidak memengaruhi render.</td></tr>
+              <tr><td><b>Upload aset</b></td><td>Aksi</td><td>Button utama. Disebut <b>“Mengunggah…”</b> saat proses. Tidak aktif sampai foto, kategori, dan dimensi lengkap.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="table-note">Jika submit dipaksa tanpa data, form menampilkan pesan spesifik: <b>“Pilih foto barang terlebih dahulu.”</b>, <b>“Pilih kategori aset.”</b>, atau <b>“Dimensi fisik (P, L, T) wajib diisi dan lebih dari 0.”</b></p>
+
+      <div class="callout important">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><path d="M12 17.2v.1"/></svg>
+        <div class="ctext"><strong>Background dihapus oleh API eksternal (BiRefNet/RMBG), bukan model lokal di VPS.</strong> Artinya hasil penghapus latar bisa berbeda antar-foto, dan kadang ada sisakan rambut/kerangka. Periksa preview sebelum upload; jika tidak rapi, ambil ulang foto dengan latar kontras.</div>
+      </div>
+
+      <h3>3.2 Praktik terbaik foto aset</h3>
+      <div class="grid-3">
+        <div class="card">
+          <h4>Latar &amp; pencahayaan</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li>Latar polos, kontras dengan objek (putih untuk objek gelap, sebaliknya).</li>
+            <li>Cahaya merata dari samping/ depan; hindari flash langsung dan bayangan sendiri.</li>
+            <li>Hapus orang, kabel, dan benda lain dari frame.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Komposisi &amp; resolusi</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li>Satu objek per foto; beri ruang di sekeliling objek.</li>
+            <li>Foto tajam, fokus di bagian penting; long edge minimal 1500–2000 px.</li>
+            <li>Ukuran file di bawah 10 MB; kompres jangan sampai detail hilang.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Objek &amp; sudut</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li>Tampilkan bentuk 3D yang representatif (45° atau front), bukan potongan tipis.</li>
+            <li>Untuk produk, tampilkan kemasan dan label tanpa refleksi berlebihan.</li>
+            <li>Untuk furnitur, tunjukkan tinggi/lebar/depth secara visual.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>3.3 <span class="code">Deteksi AI</span>: apa yang otomatis terjadi</h3>
+      <p>Saat Anda memilih file (atau menekan <b>Deteksi AI</b>), aplikasi mengirim file + nama singkat ke endpoint auto-classify. Prosesnya punya batas <b>15 detik</b>; jika tidak selesai, form tidak hang dan menawarkan lanjut manual.</p>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:24%">Yang terisi otomatis</th><th style="width:22%">Indikator UI</th><th>Jika tidak valid/gagal</th></tr></thead>
+            <tbody>
+              <tr><td><b>Kategori</b></td><td>Select <b>Kategori</b> terpilih</td><td>Pilih manual; form tetap bisa submit.</td></tr>
+              <tr><td><b>Zona Penempatan</b></td><td>Select <b>Zona Penempatan</b> terpilih</td><td>Ganti manual sesuai objek sebenarnya.</td></tr>
+              <tr><td><b>Nama</b> (jika kosong)</td><td>Input <b>Nama barang</b> diisi dari suggesti</td><td>Biarkan kosong atau isi sendiri.</td></tr>
+              <tr><td><b>Dimensi</b> (perkiraan)</td><td>Tiga field cm terisi jika tersedia</td><td>Wajib perbaiki dengan ukuran riil. Jangan submit angka tebakan.</td></tr>
+              <tr><td>Badge status</td><td><b>Terdeteksi AI</b></td><td>Jika gagal/timeout: pesan <b>“Auto-detect gagal — lanjutkan manual.”</b> atau <b>“Auto-detect timeout — lanjutkan manual.”</b></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p>Saat proses berjalan, muncul pill <b>“Mendeteksi kategori AI...”</b> dengan titik berkedip. Setelah selesai, badge fuchsia <b>“Terdeteksi AI”</b> menandakan hasil AI; itu <em>bukan</em> pengesahan final.</p>
+
+      <div class="callout tip">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v18"/><path d="M5 8h14"/><path d="M7 21h10"/></svg>
+        <div class="ctext"><strong>Tips Pro:</strong> jangan klik <b>Deteksi AI</b> berkali-kali pada file yang sama sambil form sudah terisi manual. Gunakan tombol itu untuk mencoba ulang bila hasilnya salah, lalu perbaiki field yang salah.</div>
+      </div>
+
+      <h3>3.4 Delapan kategori aset &amp; zona default</h3>
+      <p>Tabel ini memadati taksonomi aset. Kolom “zona default” adalah zona yang dipilih kategori saat kategori dipilih; Anda masih bisa mengubahnya. Dimensi adalah contoh default—selalu ganti dengan ukuran riil.</p>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:19%">Kategori</th><th style="width:13%">Zona default</th><th style="width:17%">Dimensi default (P × L × T cm)</th><th style="width:24%">Contoh</th><th>Jika zona salah</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><b>Furnitur &amp; Tempat Duduk</b><br><span class="mono dim">furniture_seating</span></td>
+                <td><b>Lantai</b></td><td>60 × 60 × 85</td>
+                <td>Kursi, stool, bar stool, sofa, pouf, lounge chair, meja kopi, bangku.</td>
+                <td>Jika ditempel sebagai wall/ceiling, kursi akan tampak menempel/gantung secara tidak masuk akal.</td>
+              </tr>
+              <tr>
+                <td><b>Meja Layanan &amp; Pajangan</b><br><span class="mono dim">counters_displays</span></td>
+                <td><b>Lantai</b></td><td>120 × 60 × 100</td>
+                <td>Reception desk, display counter, rak etalase, pedestal, plinth, brochure stand.</td>
+                <td>Jika ditaruh di tabletop, ia akan tampak seperti benda di atas meja yang justru seharusnya penyangganya.</td>
+              </tr>
+              <tr>
+                <td><b>Elektronik &amp; Audio-Visual</b><br><span class="mono dim">electronics_av</span></td>
+                <td><b>Dinding</b></td><td>120 × 15 × 75</td>
+                <td>LED wall, videotron, smart TV, monitor, signage digital, kios sentuh, speaker.</td>
+                <td>Jika di lantai, layar besar tampak berdiri sendiri tanpa dukungan; jika di ceiling, terasa menggantung tanpa kabel/dudukan.</td>
+              </tr>
+              <tr>
+                <td><b>Pencahayaan / Lampu</b><br><span class="mono dim">lighting_fixtures</span></td>
+                <td><b>Plafon</b></td><td>40 × 40 × 50</td>
+                <td>Pendant lampu, track spotlight, lampu berdiri, LED strip, neon flex, lightbox.</td>
+                <td>Lampu gantung yang diberi lantai akan tampak berdiri; lampu lantai yang diberi ceiling tampak menggantung tanpa kabel.</td>
+              </tr>
+              <tr>
+                <td><b>Struktur &amp; Arsitektur</b><br><span class="mono dim">structural_arch</span></td>
+                <td><b>Struktural</b></td><td>300 × 30 × 250</td>
+                <td>Canopy, fascia, partisi dinding, wood slat wall, tiang, raised floor, karpet, parquet.</td>
+                <td>Jika dijadikan barang pamer, bentuknya bisa tampak mengapung atau menutupi jalur. Struktur adalah kerangka, bukan properti.</td>
+              </tr>
+              <tr>
+                <td><b>Branding &amp; Grafis</b><br><span class="mono dim">branding_graphics</span></td>
+                <td><b>Dinding</b></td><td>150 × 10 × 100</td>
+                <td>Logo 3D, backdrop wall, X-banner, roll-up banner, poster frame, hanging sign, signage.</td>
+                <td>Jika di lantai, papan/grafis tampak berdiri seperti patung; jika di ceiling, menempel pada langit-langit tanpa sudut pandang yang wajar.</td>
+              </tr>
+              <tr>
+                <td><b>Dekorasi &amp; Properti</b><br><span class="mono dim">decor_props</span></td>
+                <td><b>Fleksibel</b></td><td>60 × 60 × 120</td>
+                <td>Lukisan, artwork, tanaman pot, greenery gantung, vertical garden, karpet, mascot, patung, mesin kopi.</td>
+                <td>Bisa bergeser; jika menutupi jalur atau menumpuk furnitur, hasil akan terasa sesak.</td>
+              </tr>
+              <tr>
+                <td><b>Produk Utama &amp; Merch</b><br><span class="mono dim">hero_products</span></td>
+                <td><b>Di Atas Meja/Rak</b></td><td>30 × 30 × 40</td>
+                <td>Kemasan, botol, pouch, kotak, prototype, manekin, sampel material, merchandise.</td>
+                <td>Jika di lantai, produk tampak seperti display kecil tanpa penyangga; jika di ceiling, mustahil secara visual.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="table-note">Kategori dan zona default berasal dari seed taksonomi. Nilai default hanya referensi; data aset yang Anda simpan adalah yang menentukan render.</p>
+
+      <h3>3.5 Enam Zona Penempatan &amp; perilaku fisiknya</h3>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:16%">Zona</th><th style="width:26%">Perilaku fisik</th><th style="width:28%">Contoh nyata</th><th>Kesalahan umum</th></tr></thead>
+            <tbody>
+              <tr><td><b>Lantai</b><br><span class="mono dim">floor</span></td><td>Menumpu/berdiri di permukaan lantai; titik tumpu pada lantai; bayangan kontak di bawah.</td><td>Sofa, kursi, meja resepsionis, counter, karpet.</td><td>Dijadikan wall/ceiling → terlihat menempel/gantung tanpa dukungan.</td></tr>
+              <tr><td><b>Dinding</b><br><span class="mono dim">wall</span></td><td>Terpasang/tegak pada dinding; sumbu vertikal sejajar dinding; tidak menumpu di lantai.</td><td>TV/LED wall, monitor, logo 3D, backdrop, spanduk, poster frame.</td><td>Di lantai → papan layar berdiri sendiri; di plafon → tampak menempel langit-langit.</td></tr>
+              <tr><td><b>Plafon</b><br><span class="mono dim">ceiling</span></td><td>Gantung/menempel pada plafon; berakhir di bawah; tidak menyentuh lantai.</td><td>Lampu gantung, track light, neon flex, banner gantung, lightbox.</td><td>Lampu lantai diberi ceiling → menggantung tanpa kabel; lampu gantung diberi lantai → berdiri.</td></tr>
+              <tr><td><b>Di Atas Meja/Rak</b><br><span class="mono dim">tabletop</span></td><td>Berada di atas permukaan mendatar (meja/rak); butuh objek penyangga di bawahnya.</td><td>Produk kemasan, botol, sample, manekin, display kecil.</td><td>Tanpa penyangga → melayang; meja tidak ada di kanvas → produk menempel di udara.</td></tr>
+              <tr><td><b>Struktural</b><br><span class="mono dim">structural</span></td><td>Bagian bangunan/kerangka: kanopi, partisi, tiang, slat wall, raised floor. Bukan barang pamer yang bisa digeser bebas.</td><td>Canopy, fascia, wood slat wall, pillar, partition, raised floor, carpet.</td><td>Diperlakukan sebagai properti → bisa tampak mengapung atau menutupi objek lain.</td></tr>
+              <tr><td><b>Fleksibel</b><br><span class="mono dim">flexible</span></td><td>Dekorasi/objek yang dapat dipindah atau berdiri di lantai; menempel pada permukaan apa pun secara visual.</td><td>Tanaman, karpet, lukisan, mascot, patung, mesin kopi.</td><td>Menumpuk jalur atau menutupi produk utama → komposisi sesak.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="callout common">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+        <div class="ctext"><strong>Apa yang terjadi jika zona salah?</strong> Compiler tetap membaca zona yang Anda pilih, jadi hasil render akan konsisten dengan <em>kesalahan</em> itu: barang melayang, terbenam, bertabrakan, atau berada di sudut yang tidak wajar. Memperbaiki zona di panel aset adalah perbaikan yang paling murah dibanding memulai ulang render.</div>
+      </div>
+
+      <h3>3.6 Dimensi P × L × T: ukuran nyata, bukan perasaan</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Cara mengukur</h4>
+          <ul>
+            <li><b>Panjang (P)</b> = dimensi terpanjang horizontal benda.</li>
+            <li><b>Lebar (L)</b> = dimensi horizontal tegak lurus P.</li>
+            <li><b>Tinggi (T)</b> = dari lantai (atau permukaan penyangga) ke atas.</li>
+            <li>Ukur dengan meteran/roller; catat 0,1 cm. Untuk benda besar, ukur di 2 titik lalu rata-rata.</li>
+            <li>Untuk barang dinding/ceiling, ukur lebar × tinggi + ketebalan; tetap isi T sebagai tinggi visual benda.</li>
+            <li>Jangan mengisi 0 atau nilai kosong; form menolak.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Kenapa skala penting</h4>
+          <p>Canvas memakai skala nyata: <b>1 cm = 860 ÷ P</b> px (P = panjang booth). Jika kursi 60 cm dan booth 300 cm, kursi memakai sekitar 172 px; jika booth 600 cm, sekitar 86 px. Objek dengan dimensi salah akan menggeser keseimbangan seluruh komposisi.</p>
+          <p class="tiny" style="margin:8px 0 0">Ini juga alasan <b>produk utama</b> (default 30 × 30 × 40 cm) dan <b>meja layanan</b> (default 120 × 60 × 100 cm) tidak boleh dipertukarkan tanpa alasan.</p>
+        </div>
+      </div>
+
+      <h3>3.7 Mengelola tray aset: filter, Edit, hapus</h3>
+      <div class="stack">
+        <div class="card">
+          <h4>Filter kategori</h4>
+          <p>Di atas daftar aset ada tombol <b>Semua (N)</b> dan pill kategori yang ada, lengkap dengan jumlah. Klik pill untuk menyaring; tampilan judul berubah menjadi <b>Aset (X/Y)</b>. Klik <b>Semua</b> untuk kembali.</p>
+        </div>
+        <div class="card">
+          <h4>Kartu aset</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li>Thumbnail (tanpa background bila tersedia), nama, badge kategori · zona, badge <b>AI</b> bila terdeteksi otomatis, dan status <b>bg dihapus</b>/<b>bg asli</b>.</li>
+            <li>Baris bawah: dimensi, persentase luas lantai yang dipakai, dan harga satuan (format rupiah).</li>
+            <li>Tombol <b>Edit</b> membuka form inline <b>Kategori</b> + <b>Zona Penempatan</b>, dengan <b>Batal</b> dan <b>Simpan</b>. Saat menyimpan, label berubah <b>“Mengedit…”</b>.</li>
+            <li>Tombol <b>hapus</b> menghapus aset dari proyek.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Catatan penting tentang Edit</h4>
+          <p class="tiny" style="margin:0"><b>Edit hanya mengubah kategori dan zona.</b> Dimensi, nama, harga, dan foto tidak diubah dari kartu ini. Jika salah ukuran, unggah ulang aset yang benar (atau perbaiki di sumber aset) sebelum render. Jangan menebak kategori untuk “membuat render cepat”—zona salah lebih mahal diperbaiki nanti.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         LANGKAH 04 — KANVAS 2D
+         ============================================================ -->
+    <section class="section" id="langkah-04" aria-labelledby="step4-title">
+      <div class="step-head">
+        <div class="step-badge" aria-hidden="true"><span>Langkah</span><b>04</b></div>
+        <div>
+          <p class="section-kicker">Langkah 04 · Tata letak &amp; spasial</p>
+          <h2 id="step4-title">Menyusun tata letak presisi di kanvas 2D</h2>
+          <p class="step-sub">
+            Kanvas adalah <b>peta</b>, bukan gambar. Setiap kotak yang Anda taruh punya posisi, ukuran, rotasi,
+            lapisan, dan zona fisik. Compiler membaca peta ini untuk menjelaskan di mana objek berada, di depan
+            mana, dan bagaimana ia menumpu pada part booth.
+          </p>
+          <div class="step-tags">
+            <span class="chip cyan">+ Kanvas / drag</span>
+            <span class="chip violet">1 / 2 / 10 px nudge</span>
+            <span class="chip fuchsia">z-index · flip · rotate</span>
+            <span class="chip emerald">grid 10 cm · snap</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="lede">
+        Tujuan langkah ini bukan memperindah gambar, tetapi membuat <b>kesimpulan spasial yang bisa direproduksi</b>:
+        barang lantai di lantai, produk di atas meja, TV di dinding, dan jalur pejalan kaki yang tetap terbuka.
+      </p>
+
+      <h3>4.1 Struktur workspace</h3>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:20%">Area</th><th style="width:26%">Label/control</th><th>Fungsi</th></tr></thead>
+            <tbody>
+              <tr><td>Toolbar kiri atas</td><td><b>Undo</b>, <b>Redo ↷</b>, <b>Grid</b>, <b>Snap</b>, <b>Preset: …</b>, status <b>Menyimpan… / Belum tersimpan / Tersimpan / Gagal menyimpan / Idle</b>, <b>Simpan</b>, <b>Export PDF Layout</b>, <b>Preview 3 Peta</b></td><td>Sejarah, tampilan grid, penyimpanan, dan ekspor.</td></tr>
+              <tr><td>Kanvas</td><td><b>+ Kanvas</b>, drag kartu, drop area</td><td>Area kerja 2D. Klik <b>+ Kanvas</b> atau tarik kartu dari tray.</td></tr>
+              <tr><td>Preview referensi</td><td><b>Ganti</b>, <b>Hapus</b>, <b>Sinkron Cahaya</b>, <b>Pilih Referensi</b></td><td>Referensi aktif dan sinkronisasi cahaya.</td></tr>
+              <tr><td>Tray aset</td><td><b>Aset siap ditempatkan · N</b>, <b>+ Kanvas</b></td><td>Daftar aset yang bisa ditambahkan.</td></tr>
+              <tr><td>Inspector kanan</td><td><b>X (px)</b>, <b>Y (px)</b>, <b>Width (px)</b>, <b>Height (px)</b>, <b>Scale</b>, <b>Rotation (°)</b></td><td>Nilai presisi per item terpilih.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <h3>4.2 Menambah, memindahkan, mengubah ukuran</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Tambah aset</h4>
+          <ol>
+            <li>Di tray, klik <b>+ Kanvas</b>, atau tarik kartu ke area kanvas.</li>
+            <li>Ukuran awal memakai dimensi aset yang diskalakan ke booth, dengan minimum 24 px.</li>
+            <li>Jika menambahkan bersamaan, aset baru mungkin menumpuk; pindahkan segera.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h4>Pindah &amp; atur presisi</h4>
+          <ul>
+            <li><b>Drag</b> untuk memindahkan secara longgar.</li>
+            <li>Keyboard: <span class="kbd">←</span><span class="kbd">↑</span><span class="kbd">→</span><span class="kbd">↓</span> = <b>1 px</b>; <span class="kbd">Alt</span> + panah = <b>2 px</b>; <span class="kbd">Shift</span> + panah = <b>10 px</b>.</li>
+            <li><span class="kbd">Esc</span> membatalkan seleksi.</li>
+            <li>Inspector menampilkan <b>X (px)</b>, <b>Y (px)</b>, <b>Width (px)</b>, <b>Height (px)</b>, <b>Scale</b>, dan <b>Rotation (°)</b>; isi nilai langsung untuk presisi.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>4.3 Rotasi, flip, dan layer</h3>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:22%">Aksi</th><th style="width:24%">Tombol/field</th><th>Efek &amp; tips</th></tr></thead>
+            <tbody>
+              <tr><td>Rotasi</td><td><b>Rotation (°)</b> atau grabber sudut</td><td>Rotasi positif/negatif mengubah orientasi; jangan gunakan rotasi besar pada furnitur lantai karena titik tumpu tampak tidak natural.</td></tr>
+              <tr><td>Flip horizontal</td><td><b>Flip Horizontal</b> / <b>Unflip</b></td><td>Membalik sumbu X; berguna untuk teks/logo yang harus menghadap arah tertentu.</td></tr>
+              <tr><td>Ke depan</td><td><b>Bring to Front</b> / <b>Bring Forward</b></td><td>Menaikkan z-index satu langkah/dari bawah.</td></tr>
+              <tr><td>Ke belakang</td><td><b>Send Backward</b> / <b>Send to Back</b></td><td>Menurunkan z-index; gunakan untuk latar/background.</td></tr>
+              <tr><td>Kunci posisi</td><td><b>Lock Position</b> / <b>🔒 Terkunci</b></td><td>Mencegah perpindahan/ubah tak sengaja. Item terkunci tetap dapat dihapus melalui tombol <b>Hapus</b> bila memang perlu.</td></tr>
+              <tr><td>Duplikat</td><td><b>Duplikat</b></td><td>Membuat salinan item terpilih; periksa jarak agar tidak menimpa aset lain.</td></tr>
+              <tr><td>Hapus</td><td><b>Hapus</b></td><td>Menghilangkan placement dari kanvas (bukan aset aslinya).</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <h3>4.4 Micro-nudge, grid, snap, dan undo/redo</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Micro-nudge</h4>
+          <p>Inspector punya <b>Micro-nudge</b> dengan pijakan <b>1 px</b>, <b>2 px</b>, dan <b>10 px</b>, plus panah ↑ ← ↓ →. Gunakan saat drag terasa kasar.</p>
+          <p class="tiny" style="margin:8px 0 0">Tombol nudge dibatasi saat item <b>Terkunci</b>. Field X/Y/Width/Height/Scale/Rotation juga dibatasi saat terkunci.</p>
+        </div>
+        <div class="card">
+          <h4>Grid &amp; snap</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li><b>Grid</b> menampilkan grid kanvas; <b>Snap</b> menjatuhkan item ke grid saat digeser.</li>
+            <li>Grid minor <b>10 cm</b>; konstanta proyek juga memakai grid utama <b>100 cm</b>.</li>
+            <li>Grid membantu menjaga gutter, tetapi tetap periksa ruang perabot secara visual.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="callout tip">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v18"/><path d="M5 8h14"/><path d="M7 21h10"/></svg>
+        <div class="ctext"><strong>Tips Pro:</strong> susun dulu <b>furnitur besar (floor)</b>, lalu <b>meja/counter</b>, baru <b>produk (tabletop)</b>, terakhir <b>dinding/struktur</b>. Jika Anda mulai dari produk, posisi meja dan jalur akan berubah di tengah kerja.</div>
+      </div>
+
+      <h3>4.5 Anatomi spasial: dari kanvas 2D ke zona 3D</h3>
+      <p>Compiler membaca posisi item secara normalisasi: <b>x_ratio</b> (posisi kiri-kanan) dan <b>y_ratio</b> (kedalaman), lalu memetakannya ke lima zona horizontal dan tiga kedalaman. <b>z_index</b> memberi label lapisan: base, mid, atau top.</p>
+
+      <div class="svg-frame">
+        <div class="svg-scroll">
+          <svg viewBox="0 0 1200 800" role="img" aria-labelledby="anatomy-title anatomy-desc" style="min-width:980px">
+            <title id="anatomy-title">Anatomi spasial booth: 5 zona horizontal dan 6 zona fisik</title>
+            <desc id="anatomy-desc">Panel A menunjukkan denah atas dengan lima zona horizontal dan tiga kedalaman. Panel B menunjukkan elevasi dengan enam zona fisik: lantai, dinding, plafon, di atas meja, struktural, dan fleksibel.</desc>
+            <defs>
+              <marker id="aBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#38bdf8"/></marker>
+              <marker id="aViolet" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#8b5cf6"/></marker>
+            </defs>
+
+            <!-- Panel A -->
+            <text x="40" y="62" fill="#f8fafc" font-size="15" font-weight="700">A · KANVAS 2D — DENAH ATAS (TOP VIEW)</text>
+            <text x="40" y="82" fill="#94a3b8" font-size="10">x_ratio = posisi kiri-kanan · y_ratio = kedalaman · z_index = lapisan</text>
+
+            <!-- dimension P -->
+            <line x1="150" y1="118" x2="630" y2="118" stroke="#475569" stroke-width="1" marker-start="url(#aBlue)" marker-end="url(#aBlue)"/>
+            <text x="390" y="110" fill="#7dd3fc" font-size="9.5" text-anchor="middle">Panjang (P)</text>
+            <!-- dimension L -->
+            <line x1="108" y1="140" x2="108" y2="540" stroke="#475569" stroke-width="1" marker-start="url(#aBlue)" marker-end="url(#aBlue)"/>
+            <text x="96" y="340" fill="#7dd3fc" font-size="9.5" text-anchor="middle" transform="rotate(-90 96 340)">Lebar (L)</text>
+
+            <!-- booth -->
+            <rect x="150" y="140" width="480" height="400" rx="6" fill="#0B1220" stroke="#475569" stroke-width="2"/>
+            <!-- 5 horizontal bands -->
+            <rect x="150" y="140" width="57.6" height="400" fill="rgba(34,211,238,.06)"/>
+            <rect x="207.6" y="140" width="96" height="400" fill="rgba(34,211,238,.09)"/>
+            <rect x="303.6" y="140" width="172.8" height="400" fill="rgba(139,92,246,.10)"/>
+            <rect x="476.4" y="140" width="96" height="400" fill="rgba(232,121,249,.08)"/>
+            <rect x="572.4" y="140" width="57.6" height="400" fill="rgba(34,211,238,.06)"/>
+            <line x1="207.6" y1="140" x2="207.6" y2="540" stroke="rgba(148,163,184,.22)" stroke-width="1" stroke-dasharray="4 4"/>
+            <line x1="303.6" y1="140" x2="303.6" y2="540" stroke="rgba(148,163,184,.22)" stroke-width="1" stroke-dasharray="4 4"/>
+            <line x1="476.4" y1="140" x2="476.4" y2="540" stroke="rgba(148,163,184,.22)" stroke-width="1" stroke-dasharray="4 4"/>
+            <line x1="572.4" y1="140" x2="572.4" y2="540" stroke="rgba(148,163,184,.22)" stroke-width="1" stroke-dasharray="4 4"/>
+
+            <!-- zone labels -->
+            <g fill="#cbd5e1" font-size="8.5" text-anchor="middle">
+              <text x="178.8" y="162">far-left</text>
+              <text x="255.6" y="162">left</text>
+              <text x="390" y="162">center</text>
+              <text x="524.4" y="162">right</text>
+              <text x="601.2" y="162">far-right</text>
+            </g>
+
+            <!-- depth strips -->
+            <rect x="86" y="140" width="46" height="133.3" fill="rgba(56,189,248,.08)"/>
+            <rect x="86" y="273.3" width="46" height="133.4" fill="rgba(56,189,248,.06)"/>
+            <rect x="86" y="406.7" width="46" height="133.3" fill="rgba(56,189,248,.10)"/>
+            <g fill="#7dd3fc" font-size="8" text-anchor="middle" transform="rotate(-90 109 206.6)">
+              <text x="109" y="206.6">far depth (back)</text>
+            </g>
+            <g fill="#7dd3fc" font-size="8" text-anchor="middle" transform="rotate(-90 109 340)">
+              <text x="109" y="340">mid depth</text>
+            </g>
+            <g fill="#7dd3fc" font-size="8" text-anchor="middle" transform="rotate(-90 109 473.3)">
+              <text x="109" y="473.3">near foreground</text>
+            </g>
+
+            <!-- open front -->
+            <line x1="150" y1="540" x2="630" y2="540" stroke="#38bdf8" stroke-width="4"/>
+            <text x="390" y="566" fill="#7dd3fc" font-size="9.5" text-anchor="middle">sisi bukaan (front)</text>
+
+            <!-- pins -->
+            <circle cx="400" cy="430" r="11" fill="#0B1220" stroke="#f8fafc"/>
+            <text x="400" y="433.5" fill="#f8fafc" font-size="8.5" font-weight="700" text-anchor="middle">1</text>
+            <rect x="330" y="386" width="140" height="18" rx="4" fill="rgba(248,250,252,.10)" stroke="#f8fafc" stroke-width="1"/>
+            <text x="400" y="378" fill="#f8fafc" font-size="8.5" text-anchor="middle">produk di atas counter</text>
+
+            <line x1="250" y1="205" x2="520" y2="205" stroke="#22d3ee" stroke-width="7" stroke-linecap="round"/>
+            <circle cx="250" cy="205" r="10" fill="#0B1220" stroke="#22d3ee"/>
+            <text x="250" y="208.5" fill="#a5f3fc" font-size="8" font-weight="700" text-anchor="middle">2</text>
+            <text x="385" y="232" fill="#a5f3fc" font-size="8.5" text-anchor="middle">TV / LED wall di dinding</text>
+
+            <circle cx="230" cy="440" r="11" fill="#0B1220" stroke="#fbbf24"/>
+            <text x="230" y="443.5" fill="#fde68a" font-size="8.5" font-weight="700" text-anchor="middle">3</text>
+            <text x="230" y="470" fill="#fde68a" font-size="8.5" text-anchor="middle">kursi di lantai</text>
+
+            <!-- zone legend -->
+            <text x="40" y="612" fill="#94a3b8" font-size="9" font-weight="700" letter-spacing="1">5 ZONA HORIZONTAL</text>
+            <text x="40" y="634" fill="#cbd5e1" font-size="9">
+              <tspan fill="#22d3ee">■</tspan> far-left 0–12% &nbsp;
+              <tspan fill="#22d3ee">■</tspan> left 12–32% &nbsp;
+              <tspan fill="#8b5cf6">■</tspan> center 32–68% &nbsp;
+              <tspan fill="#e879f9">■</tspan> right 68–88% &nbsp;
+              <tspan fill="#22d3ee">■</tspan> far-right 88–100%
+            </text>
+            <text x="40" y="658" fill="#94a3b8" font-size="9" font-weight="700" letter-spacing="1">DEPTH &amp; LAYER</text>
+            <text x="40" y="680" fill="#cbd5e1" font-size="9">
+              far depth (back) y&lt;33% · mid depth 33–66% · near foreground y≥66%
+            </text>
+            <text x="40" y="702" fill="#cbd5e1" font-size="9">
+              z_index rendah = base · sedang = mid · tinggi = top; lapisan menentukan yang tampil di depan.
+            </text>
+            <text x="40" y="726" fill="#64748b" font-size="8.5">
+              Compiler memakai x_ratio, y_ratio, z_index, dan placement_zone untuk menyusun spatial cue per item.
+            </text>
+            <text x="40" y="752" fill="#64748b" font-size="8.5">
+              Grid kecil 10 cm; grid utama 100 cm. Item yang tidak menumpu di permukaan yang benar akan tampak melayang.
+            </text>
+
+            <!-- divider -->
+            <line x1="700" y1="40" x2="700" y2="780" stroke="rgba(148,163,184,.18)" stroke-width="1" stroke-dasharray="5 6"/>
+
+            <!-- Panel B -->
+            <text x="740" y="62" fill="#f8fafc" font-size="15" font-weight="700">B · ELEVASI — ZONA FISIK</text>
+            <text x="740" y="82" fill="#94a3b8" font-size="10">Cara objek berdiri/menempel di part booth; nomor cocok dengan legenda bawah.</text>
+
+            <!-- ground -->
+            <line x1="760" y1="600" x2="1160" y2="600" stroke="#94a3b8" stroke-width="2"/>
+            <!-- wall -->
+            <rect x="820" y="190" width="300" height="410" fill="#111a2b" stroke="#334155" stroke-width="1.5"/>
+            <!-- ceiling -->
+            <line x1="760" y1="190" x2="1160" y2="190" stroke="#475569" stroke-width="2"/>
+            <text x="1160" y="184" fill="#94a3b8" font-size="9" text-anchor="end">plafon</text>
+
+            <!-- 5 structural canopy -->
+            <rect x="800" y="150" width="340" height="24" rx="4" fill="rgba(139,92,246,.20)" stroke="#8b5cf6"/>
+            <text x="970" y="142" fill="#c4b5fd" font-size="9" text-anchor="middle">struktural · canopy / slat</text>
+            <circle cx="816" cy="162" r="9" fill="#0B1220" stroke="#8b5cf6"/>
+            <text x="816" y="165.5" fill="#ddd6fe" font-size="8" font-weight="700" text-anchor="middle">5</text>
+
+            <!-- 2 wall screen -->
+            <rect x="860" y="250" width="180" height="110" rx="4" fill="rgba(34,211,238,.14)" stroke="#22d3ee"/>
+            <text x="950" y="380" fill="#a5f3fc" font-size="9" text-anchor="middle">dinding · TV / LED wall</text>
+            <circle cx="852" cy="240" r="9" fill="#0B1220" stroke="#22d3ee"/>
+            <text x="852" y="243.5" fill="#a5f3fc" font-size="8" font-weight="700" text-anchor="middle">2</text>
+
+            <!-- 3 ceiling pendant -->
+            <line x1="1040" y1="190" x2="1040" y2="248" stroke="#94a3b8" stroke-width="1.5"/>
+            <circle cx="1040" cy="258" r="9" fill="#fbbf24" stroke="#fde68a"/>
+            <text x="1058" y="261" fill="#fde68a" font-size="8" font-weight="700">3</text>
+            <text x="1040" y="292" fill="#fde68a" font-size="9" text-anchor="middle">plafon · lampu gantung</text>
+
+            <!-- 1 floor counter -->
+            <rect x="780" y="520" width="360" height="42" rx="4" fill="#1e293b" stroke="#64748b"/>
+            <text x="960" y="588" fill="#e2e8f0" font-size="9" text-anchor="middle">lantai · meja / resepsionis</text>
+            <circle cx="794" cy="510" r="9" fill="#0B1220" stroke="#38bdf8"/>
+            <text x="794" y="513.5" fill="#e0f2fe" font-size="8" font-weight="700" text-anchor="middle">1</text>
+
+            <!-- 4 tabletop product -->
+            <rect x="930" y="468" width="80" height="50" rx="3" fill="#f8fafc" stroke="#cbd5e1"/>
+            <text x="970" y="452" fill="#f8fafc" font-size="9" text-anchor="middle">di atas meja/rak · produk</text>
+            <circle cx="1020" cy="468" r="9" fill="#0B1220" stroke="#f8fafc"/>
+            <text x="1020" y="471.5" fill="#0f172a" font-size="8" font-weight="700" text-anchor="middle">4</text>
+
+            <!-- chair -->
+            <rect x="800" y="566" width="34" height="30" rx="3" fill="rgba(251,191,36,.18)" stroke="#fbbf24"/>
+            <text x="817" y="612" fill="#fde68a" font-size="8.5" text-anchor="middle">kursi</text>
+
+            <!-- flexible plant -->
+            <rect x="1118" y="556" width="26" height="40" rx="3" fill="rgba(52,211,153,.16)" stroke="#34d399"/>
+            <text x="1131" y="612" fill="#a7f3d0" font-size="8.5" text-anchor="middle">fleksibel</text>
+
+            <!-- pillar -->
+            <rect x="1120" y="300" width="16" height="300" fill="#334155" stroke="#475569"/>
+            <text x="1142" y="340" fill="#94a3b8" font-size="8">tiang</text>
+
+            <!-- legend 6 zones -->
+            <text x="760" y="660" fill="#94a3b8" font-size="9" font-weight="700" letter-spacing="1">6 ZONA FISIK</text>
+            <g font-size="9" fill="#cbd5e1">
+              <text x="760" y="682"><tspan fill="#38bdf8" font-weight="700">1</tspan> Lantai — kursi, meja, resepsionis</text>
+              <text x="760" y="700"><tspan fill="#22d3ee" font-weight="700">2</tspan> Dinding — TV/LED, logo, spanduk</text>
+              <text x="760" y="718"><tspan fill="#fbbf24" font-weight="700">3</tspan> Plafon — lampu gantung, neon, banner</text>
+              <text x="760" y="736"><tspan fill="#f8fafc" font-weight="700">4</tspan> Di atas meja/rak — produk, sample</text>
+              <text x="960" y="682"><tspan fill="#8b5cf6" font-weight="700">5</tspan> Struktural — canopy, slat, tiang, partisi</text>
+              <text x="960" y="700"><tspan fill="#34d399" font-weight="700">6</tspan> Fleksibel — tanaman, rug, mascot</text>
+              <text x="960" y="718">—</text>
+              <text x="960" y="736">—</text>
+            </g>
+            <text x="760" y="768" fill="#64748b" font-size="8.5">
+              Salah zona → visual tidak konsisten: melayang, terbenam, atau berubah bayangan. Perbaiki di Upload aset item → Edit.
+            </text>
+          </svg>
+        </div>
+      </div>
+      <div class="svg-cap">
+        <span class="n">2</span>
+        <span><b>Gambar 2 — Anatomi spasial.</b> Panel A menunjukkan bagaimana posisi 2D dipetakan ke lima zona horizontal dan kedalaman; Panel B menunjukkan enam zona fisik yang dipakai aset. Gabungan keduanya adalah input compiler: <span class="mono">placement_zone</span> + <span class="mono">x_ratio</span> + <span class="mono">y_ratio</span> + <span class="mono">z_index</span>.</span>
+      </div>
+
+      <h3>4.6 Aturan komposisi yang benar-benar memengaruhi hasil</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Jalur &amp; napas</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li>Sisakan jalur pejalan kaki minimal lebar alat ukur Anda; jangan sesakkan sudut.</li>
+            <li>Beri jarak antar furnitur besar agar tidak tampak menumpuk.</li>
+            <li>Jangan letakkan item di tepi kanvas terlalu dekat dengan bingkai; beri margin.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Penyangga &amp; grounding</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li><b>Tabletop</b> wajib punya meja/rak di bawahnya di kanvas.</li>
+            <li><b>Wall</b> sejajar area latar/backdrop, bukan menonjol ke tengah.</li>
+            <li><b>Ceiling</b> diikat ke garis atas; jangan sampai menyentuh produk.</li>
+            <li><b>Floor</b> menumpu di garis lantai; hindari keliling di ruang kosong.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Alur &amp; fokus</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li>Tinggalkan zona tengah/fokus untuk produk atau brand statement.</li>
+            <li>Letakkan hero product di atas counter yang menghadap penonton.</li>
+            <li>Item fleksibel membantu isi ruang, jangan menutupi hero.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Layer yang sehat</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li>Background: struktur/dinding/background referensi.</li>
+            <li>Mid: meja, counter, furnitur besar.</li>
+            <li>Top: produk, dekorasi kecil, signage.</li>
+            <li>Hindari 50 item menumpuk; 8–20 aset umumnya lebih terbaca.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="callout important">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><path d="M12 17.2v.1"/></svg>
+        <div class="ctext"><strong>Penting:</strong> komposisi yang bagus di 2D belum menjamin hasil 3D. Kalau dua item bertabrakan, salah satunya di <b>tabletop</b> tanpa penyangga, atau produk <b>wall</b> berada di tengah lantai, AI akan menebak cara menyelesaikannya. Perbaiki dulu di kanvas; jangan hanya menaikkan <b>Strict Object Preservation</b>.</div>
+      </div>
+
+      <h3>4.7 Kesalahan umum di langkah ini</h3>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:30%">Gejala</th><th style="width:26%">Penyebab likely</th><th>Perbaikan</th></tr></thead>
+            <tbody>
+              <tr><td>Barang melayang</td><td>Zona tabletop tanpa meja, atau floor di ruang tanpa ground truth visual</td><td>Tambahkan penyangga; perbaiki zona; periksa posisi Y.</td></tr>
+              <tr><td>Barang terbenam di meja</td><td>Posisi terlalu rendah / tinggi aset salah</td><td>Naikkan Y; periksa dimensi; gunakan nudge 1–10 px.</td></tr>
+              <tr><td>Produk menutupi meja</td><td>Zones/layer bertabrakan</td><td>Perbaiki layer (Bring to Back untuk meja), geser produk.</td></tr>
+              <tr><td>Layout terasa kosong</td><td>Terlalu sedikit aset atau terlalu banyak margin</td><td>Tambah dekorasi fleksibel, tapi jangan mengorbankan jalur.</td></tr>
+              <tr><td>Semua sejajar kaku</td><td>Grid/snap terlalu kuat tanpa pertimbangan</td><td>Matikan Snap untuk penempatan artistik; gunakan Grid sebagai acuan.</td></tr>
+              <tr><td>Tidak bisa menggeser</td><td>Item Terkunci</td><td>Buka <b>Lock Position</b>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         LANGKAH 05 — PENCAHAYAAN & SUASANA
+         ============================================================ -->
+    <section class="section" id="langkah-05" aria-labelledby="step5-title">
+      <div class="step-head">
+        <div class="step-badge" aria-hidden="true"><span>Langkah</span><b>05</b></div>
+        <div>
+          <p class="section-kicker">Langkah 05 · Cahaya &amp; suasana</p>
+          <h2 id="step5-title">Mengatur pencahayaan dan suasana</h2>
+          <p class="step-sub">
+            Pencahayaan bukan sekadar “terang atau gelap”. Tiga slider—<b>Intensity</b>, <b>Warmth</b>,
+            <b>Ambience</b>—mengubah kekuatan key light, suhu warna, dan fill light. Tiga puluh detik penyesuaian
+            sering lebih berpengaruh daripada mengubah prompt.
+          </p>
+          <div class="step-tags">
+            <span class="chip cyan">4 preset mood</span>
+            <span class="chip violet">Intensity 0–2</span>
+            <span class="chip fuchsia">Warmth 0–1</span>
+            <span class="chip emerald">Ambience 0–1</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="lede">
+        Panel resmi: <b>Live Lighting &amp; Ambience</b>, di bawah kanvas. Status kanan menunjukkan
+        <b>Siap</b>, <b>Menyimpan…</b>, <b>Tersimpan</b>, atau <b>Gagal menyimpan</b>. Perubahan pencahayaan
+        ikut tersimpan ke proyek dan dikirim saat render.
+      </p>
+
+      <h3>5.1 Empat preset &amp; kapan memakainya</h3>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:18%">Preset</th><th style="width:22%">Look</th><th style="width:20%">Suhu cue</th><th>Cocok untuk</th></tr></thead>
+            <tbody>
+              <tr><td><b>Expo Daylight</b><br><span class="mono dim">expo_daylight</span></td><td>Cahaya pameran netral, terang, bersih, white balance crisp; bayangan lembut.</td><td>5600K / 4500K</td><td>Corporate, government/SOE, eco-wood, modular R8, produk yang perlu warna akurat.</td></tr>
+              <tr><td><b>Warm Boutique</b><br><span class="mono dim">warm_boutique</span></td><td>Hangat emas, wood/fabric texture, nuansa intim, fill amber.</td><td>3200K / 2200K</td><td>Fashion, cosmetics, F&B, properti, kultural, booth yang ingin terasa premium/lembut.</td></tr>
+              <tr><td><b>Dramatic Spotlight</b><br><span class="mono dim">dramatic_spotlight</span></td><td>Kontras tinggi, backdrop gelap, berkas hangat terfokus, bayangan dalam, teatrikal.</td><td>4300K / 2200K</td><td>Otomotif, luxury, hero product, penghargaan, momen “hero shot”.</td></tr>
+              <tr><td><b>Neon Futuristic</b><br><span class="mono dim">neon_futuristic</span></td><td>Cyan/magenta LED, tepi glowing, atmosfer teknologi malam.</td><td>6500K / 3000K</td><td>Tech/startup, gaming, otomotif teknologi, e-sports, konsep futuristik.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="table-note">Preset mengirim cue bahasa (cue + accent) ke compiler; nilai slider tetap dipakai untuk intensitas/suhu/fill. Jadi preset dan slider bekerja bersamaan, bukan saling menggantikan.</p>
+
+      <div class="callout important">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><path d="M12 17.2v.1"/></svg>
+        <div class="ctext"><strong>Catatan implementasi:</strong> memilih preset menetapkan nama preset dan menyimpan nilai slider yang sedang aktif; nilai slider <em>tidak otomatis di-reset</em>. Artinya, setelah memilih “Warm Boutique”, periksa ulang <b>Warmth</b> dan <b>Ambience</b>—jangan berasumsi preset sudah mengubah semuanya.</div>
+      </div>
+
+      <h3>5.2 Tiga slider, satu per satu</h3>
+      <div class="grid-3">
+        <div class="card">
+          <h4><b>Intensity</b></h4>
+          <p class="tiny" style="margin-bottom:6px">Rentang <b>0–2</b>, langkah <b>0,05</b>; nilai default 1,00.</p>
+          <p class="tiny" style="margin-bottom:0">Kekuatan key light dan fokus kontras. 0 = tanpa key light (relatif rata/gelap), 1 = standar, 2 = lebih terang dan lebih fokus. Saat render, compiler memakai rentang 0–1; nilai di atas 1 dinegasikan ke batas atas.</p>
+        </div>
+        <div class="card">
+          <h4><b>Warmth</b></h4>
+          <p class="tiny" style="margin-bottom:6px">Rentang <b>0–1</b>, langkah <b>0,05</b>; default 0,50.</p>
+          <p class="tiny" style="margin-bottom:0">Suhu warna/kelvin. 0 = netral/cool (dekat daylight), 1 = hangat amber. Semakin tinggi, semakin keemasan; terlalu tinggi bisa membuat warna produk terbakar/oranye.</p>
+        </div>
+        <div class="card">
+          <h4><b>Ambience</b></h4>
+          <p class="tiny" style="margin-bottom:6px">Rentang <b>0–1</b>, langkah <b>0,05</b>; default 0,50.</p>
+          <p class="tiny" style="margin-bottom:0">Fill light dan kelancaran bayangan. 0 = kontras kuat, bayangan tajam; 1 = ruang terasa lebih terisi, bayangan lebih lembut. Untuk neon, ambience ikut memengaruhi intensitas aksen LED.</p>
+        </div>
+      </div>
+
+      <div class="callout tip">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v18"/><path d="M5 8h14"/><path d="M7 21h10"/></svg>
+        <div class="ctext"><strong>Tips Pro:</strong> ubah <b>satu slider per iterasi</b>. Jika mengubah Intensity dan Warmth sekaligus, akan sulit tahu mana yang membuat hasil terlalu gelap atau terlalu oranye. Catat kombinasi yang berhasil agar bisa diulang.</div>
+      </div>
+
+      <h3>5.3 Contoh kombinasi (bukan default)</h3>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:22%">Skenario</th><th style="width:14%">Preset</th><th style="width:16%">Intensity</th><th style="width:16%">Warmth</th><th style="width:16%">Ambience</th><th>Tujuan</th></tr></thead>
+            <tbody>
+              <tr><td>Produk corporate, warna akurat</td><td>Expo Daylight</td><td>1,00</td><td>0,20</td><td>0,50</td><td>Netral, terang, tidak mengaburkan warna.</td></tr>
+              <tr><td>Butik kosmetik premium</td><td>Warm Boutique</td><td>0,90</td><td>0,80</td><td>0,45</td><td>Emas lembut, namun produk tetap terbaca.</td></tr>
+              <tr><td>Hero product otomotif</td><td>Dramatic Spotlight</td><td>1,10</td><td>0,55</td><td>0,25</td><td>Kontras tinggi, backdrop gelap, berkas fokus.</td></tr>
+              <tr><td>Startup tech/cyber</td><td>Neon Futuristic</td><td>1,20</td><td>0,35</td><td>0,70</td><td>Aksen cyan/magenta, ruang terasa hidup.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="table-note">Angka ini contoh susunan, bukan pengaturan yang wajib disalin. Mulai dari preset, lalu sesuaikan satu per satu.</p>
+
+      <h3>5.4 Sinkron Cahaya dan saat menggunakan dua tempat</h3>
+      <p>Tombol <b>Sinkron Cahaya</b> di bar referensi memindahkan <b>lighting_profile</b> referensi ke preset kanvas (hanya jika profilnya terpetakan ke salah satu dari empat preset). Ini berguna saat referensi Anda jelas bertema hangat atau neon, tetapi Anda tidak ingin menebak.</p>
+      <p>Panel <b>AI Render Studio</b> juga punya dropdown <b>Lighting Preset</b>. Jika Anda mengubahnya, perubahan mengikuti jalur kanvas; tetapi panduan ini menganjurkan satu tempat kebenaran—panel <b>Live Lighting &amp; Ambience</b>—supaya tidak ada kebingungan saat mengecek status “Tersimpan”.</p>
+
+      <div class="callout important">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><path d="M12 17.2v.1"/></svg>
+        <div class="ctext"><strong>Penting:</strong> pencahayaan tidak memperbaiki geometry. Jika produk melayang atau skalanya aneh, ubah <b>Zona Penempatan</b>/dimensi/kanvas terlebih dahulu. Cahaya yang lebih terang justru bisa menyembunyikan kesalahan posisi—jangan memakai terang ekstrem sebagai penyelamat.</div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         LANGKAH 06 — AI RENDER STUDIO
+         ============================================================ -->
+    <section class="section" id="langkah-06" aria-labelledby="step6-title">
+      <div class="step-head">
+        <div class="step-badge" aria-hidden="true"><span>Langkah</span><b>06</b></div>
+        <div>
+          <p class="section-kicker">Langkah 06 · Render &amp; kontrol</p>
+          <h2 id="step6-title">AI Render Studio, Strict Preservation &amp; Enhance Prompt</h2>
+          <p class="step-sub">
+            Panel ini menatang tiga hal: <b>prompt</b> Anda, <b>Strict Object Preservation</b> yang menentukan
+            seberapa ikat objek, dan <b>Enhance Prompt</b> yang menambahkan konteks spasial. Lalu
+            <b>Generate Final PNG</b> mempublikasikan composite, mask, dan layout guide ke provider render.
+          </p>
+          <div class="step-tags">
+            <span class="chip cyan">default 85%</span>
+            <span class="chip violet">75+ Strict Lock</span>
+            <span class="chip fuchsia">40–74 Balanced</span>
+            <span class="chip emerald">0–39 Creative</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="lede">
+        Jangan menekan <b>Generate Final PNG</b> sebelum menjalankan <b>Enhance Prompt</b> dan membaca hasilnya.
+        Enhance adalah tahap “membaca kembali” yang paling murah: ia memastikan reference DNA, manifest 2D,
+        pencahayaan, dan preservation ikut masuk ke prompt final.
+      </p>
+
+      <h3>6.1 Peta panel AI Render Studio</h3>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:24%">Bagian</th><th style="width:24%">Label/control</th><th>Keterangan</th></tr></thead>
+            <tbody>
+              <tr><td>Header</td><td><b>AI Render Studio</b> + badge mode</td><td>Badge menampilkan mode aktif (mis. <b>MOCK MODE</b>) atau mode yang dikembalikan server.</td></tr>
+              <tr><td>Status grounding</td><td>Titik cyan + label</td><td><b>“Reference Style DNA + Spatial Zones aktif”</b>, <b>“Reference Style DNA aktif”</b>, <b>“Spatial Zones aktif × N”</b>, atau <b>“Tanpa spatial grounding”</b>. Pill <b>Reference DNA</b>, <b>Zones × N</b>, dan daftar zona.</td></tr>
+              <tr><td>Prompt</td><td><b>Prompt Desain Booth</b></td><td>Terentry 2 baris; isi deskripsi konsep, material, brand, dan sudut kamera.</td></tr>
+              <tr><td>Lighting</td><td><b>Lighting Preset</b></td><td>Dropdown preset; lihat catatan 5.4 agar konsisten dengan panel kanvas.</td></tr>
+              <tr><td>Preservation</td><td><b>Strict Object Preservation</b> + slider 0–100</td><td>Nilai default 85. Label: “N aset terpasang · kontrol perlindungan objek 0-100”.</td></tr>
+              <tr><td>Enhance</td><td><b>⚡ Enhance Prompt (Hermes)</b> / <b>⏳ Enhancing Prompt...</b></td><td>Memproses prompt + konteks; hasil dan negative prompt ditampilkan di bawah.</td></tr>
+              <tr><td>Generate</td><td><b>🖼️ Generate Final PNG</b> / <b>🚀 Memproses Render PNG...</b></td><td>Mengekspor peta, mengirim job, memantau status, menampilkan Before–After.</td></tr>
+              <tr><td>Hasil</td><td><b>Hasil Preview Before – After</b></td><td>Composite (before), hasil AI (after), provider, fallback, waktu render, tombol download.</td></tr>
+              <tr><td>Riwayat</td><td><b>Riwayat Render Proyek</b></td><td>Daftar job sebelumnya; klik untuk memuat.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="callout important">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><path d="M12 17.2v.1"/></svg>
+        <div class="ctext"><strong>Cara membaca status grounding:</strong> jika labelnya <b>“Tanpa spatial grounding”</b>, belum ada referensi atau belum ada aset terpasang. Jika <b>“Reference Style DNA aktif”</b> tetapi tidak ada <b>Zones × N</b>, Anda punya gaya tetapi belum punya peta 2D. Untuk hasil terbaik, butuh keduanya.</div>
+      </div>
+
+      <h3>6.2 Strict Object Preservation: 0–100</h3>
+      <p>Ini kontrol paling penting untuk menjaga barang tetap seperti aset. Semakin tinggi, semakin little AI boleh memindahkan, mengubah skala, menambah, atau menghilangkan objek. Default <b>85</b>.</p>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:16%">Rentang</th><th style="width:22%">Nama</th><th>Perilaku engine</th><th>Kapan dipakai</th></tr></thead>
+            <tbody>
+              <tr><td><b>75–100</b></td><td><b>Strict Lock</b></td><td>Mengunci siluet, geometri, proporsi, warna, material, dan posisi spasial tepat dari layout 2D. Tidak boleh memindahkan, mengubah skala, menambah, menghilangkan, atau menyelipkan objek.</td><td>Aset asli/foto produk yang harus identik; logo, kemasan, atau item yang tidak boleh berubah.</td></tr>
+              <tr><td><b>40–74</b></td><td><b>Balanced Integration</b></td><td>Setiap item tetap recognizable dan di zona/area yang benar; perspektif dan perpaduan material natural diizinkan, tetapi tidak boleh menghilangkan, memindahkan item kunci, atau menambahkan objek.</td><td>Komposisi yang perlu menyatu tanpa kehilangan identitas item; kasus umum.</td></tr>
+              <tr><td><b>0–39</b></td><td><b>Creative Exploration</b></td><td>Menekankan perspektif natural dan integrasi properti; item tetap recognizable, tetapi pergeseran minor dan interpretasi material diizinkan; subjek tidak boleh dihapus.</td><td>Brainstorming konsep, latihan, atau ketika fleksibilitas lebih penting daripada kesetiaan pixel-per-pixel.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="table-note">Aturan engine: ≥75 = STRICT, ≥40 = MODERATE, di bawah 40 = LOOSE. Nilai 0–1 juga dinormalisasi ke 0–100 (0,85 → 85), sehingga skala lama dan baru konsisten.</p>
+
+      <div class="callout common">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+        <div class="ctext"><strong>Bukan pintu saklar seluruh kualitas.</strong> Preservation tinggi menjaga <em>objek</em>, tetapi tidak membuat komposisi salah menjadi bagus. Jika layout ramai, turunkan jumlah item atau perbaiki layer—jangan hanya menaikkan ke 100.</div>
+      </div>
+
+      <h3>6.3 Menulis prompt yang efektif</h3>
+      <div class="card">
+        <h4>Rumus</h4>
+        <p class="mono" style="font-size:12.5px;line-height:1.9;background:rgba(34,211,238,.07);border:1px solid rgba(34,211,238,.18);padding:10px 12px;border-radius:10px">
+          [Jenis Booth &amp; Brand Anda] + [Material Dominan] + [Detail Branding/Teks yang Diinginkan] + [Suasana/Sudut Kamera]
+        </p>
+        <p class="tiny" style="margin:10px 0 0">Contoh pengisian: <i>“BUMN eco-wood booth”</i> + <i>“kayu jati, slat wall, recycled composite”</i> + <i>“teks ‘BADAN PUSAT BANGSA’ di dinding belakang”</i> + <i>“expo daylight, wide eye-level 35mm”</i>.</p>
+      </div>
+
+      <div class="prompt">
+        <div class="prompt-head">
+          <span class="ptitle"><span class="tag">Template 01</span> Eco-Wood BUMN Booth</span>
+          <button class="copy" type="button" data-copy="#prompt-1">Salin Template</button>
+        </div>
+<pre id="prompt-1">Eco-wood BUMN government exhibition booth, warm oak slat walls, recycled composite flooring, subtle green accent, clear “BADAN PUSAT BANGSA” branding space on the back wall, reception desk in the center, wide eye-level 35mm view, bright expo daylight, clean photorealistic architectural render, realistic contact shadows, no third-party logos or extra text.</pre>
+      </div>
+
+      <div class="prompt">
+        <div class="prompt-head">
+          <span class="ptitle"><span class="tag">Template 02</span> Tech Futuristic Startup Booth</span>
+          <button class="copy" type="button" data-copy="#prompt-2">Salin Template</button>
+        </div>
+<pre id="prompt-2">Futuristic tech startup exhibition booth, matte graphite modular panels, cyan LED edge lighting, holographic demo table, glass product showcase, bold “NOVATECH” wordmark on the fascia, low-angle 50mm cinematic view, neon futuristic lighting, clean photorealistic, realistic materials and reflections, no copied brand marks.</pre>
+      </div>
+
+      <div class="prompt">
+        <div class="prompt-head">
+          <span class="ptitle"><span class="tag">Template 03</span> Luxury Cosmetics Boutique</span>
+          <button class="copy" type="button" data-copy="#prompt-3">Salin Template</button>
+        </div>
+<pre id="prompt-3">Luxury cosmetics boutique booth, cream marble surfaces, brass accents, soft velvet curtains, illuminated product pedestals, elegant “LUMIÈRE” serif signage, warm boutique lighting, eye-level 50mm view, soft shadows, photorealistic, rich material texture, no third-party logos.</pre>
+      </div>
+
+      <div class="prompt">
+        <div class="prompt-head">
+          <span class="ptitle"><span class="tag">Template 04</span> F&B Culinary Café</span>
+          <button class="copy" type="button" data-copy="#prompt-4">Salin Template</button>
+        </div>
+<pre id="prompt-4">Modern café exhibition booth, natural warm wood textures, ambient pendant lighting, professional coffee machine counter, “CAFE ARTISAN” menu board signage, inviting warm atmosphere, 35mm eye-level view, photorealistic textures, clean and cozy, no third-party logos.</pre>
+      </div>
+
+      <div class="prompt">
+        <div class="prompt-head">
+          <span class="ptitle"><span class="tag">Template 05</span> BUMN Corporate Display</span>
+          <button class="copy" type="button" data-copy="#prompt-5">Salin Template</button>
+        </div>
+<pre id="prompt-5">Professional BUMN corporate exhibition booth, clean white and blue modern modular walls, clear “INDONESIA BERKARYA” signage, bright professional gallery lighting, spacious floor plan, 35mm wide angle view, high quality architectural render, clean design, no third-party logos.</pre>
+      </div>
+
+      <div class="callout tip">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v18"/><path d="M5 8h14"/><path d="M7 21h10"/></svg>
+        <div class="ctext"><strong>Tips Pro:</strong> tulis teks merek secara eksplisit dan <b>hanya satu</b> di lokasi yang jelas. Jika hasilnya muncul berulang/ulang, turunkan ambisi teks (misal “wordmark” daripada kalimat panjang) atau perbaiki area latar agar tidak penuh.</div>
+      </div>
+
+      <h3>6.4 Enhance Prompt: menyiapkan instruksi yang utuh</h3>
+      <p>Klik <b>⚡ Enhance Prompt (Hermes)</b>. Request mengirim prompt, preset pencahayaan, referensi (jika ada), tiga slider, dan strict preservation. Server menyusun base spatial prompt (reference DNA, manifest 2D, lighting, strict block), lalu enhancer dapat merefinasinya.</p>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Yang muncul setelah enhance</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li><b>Hasil Enhanced Prompt (Hermes)</b> — teks final, editable di textarea.</li>
+            <li><b>Negative Prompt</b> — ditampilkan sebagai teks, bukan field edit.</li>
+            <li><b>Zones</b> dan <b>Reference DNA</b> di status grounding; daftar zona aktif.</li>
+            <li>Peringatan kuning <b>“Enhancer berjalan dengan fallback: ...”</b> bila provider eksternal gagal.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Yang jangan dilakukan</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li>Jangan menganggap enhance sebagai render; ia hanya mempersiapkan prompt.</li>
+            <li>Jangan menghapus blok konteks yang ditambahkan engine—prompt final memang menggabungkan subjek Anda dengan base spatial.</li>
+            <li>Jika mode/provider terlihat “mock”, hasil enhance tetap valid secara struktur, tetapi kreativitas model berbeda.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="tiny">Enhance aman dijalankan berkali-kali selama Anda menyempurnakan prompt; tiap klik menghasilkan versi baru di panel, bukan otomatis memanggil render.</p>
+
+      <h3>6.5 Generate Final PNG &amp; unduh</h3>
+      <ol>
+        <li>Pastikan checklist Langkah 07 sudah 100%.</li>
+        <li>Klik <b>🖼️ Generate Final PNG</b>. Panel mengekspor <b>composite</b> (kanvas), <b>protection mask</b> (siluet putih), dan <b>layout guide</b> (peta berlabel + nomor z-index), lalu mengirimnya bersama prompt dan parameter.</li>
+        <li>Panel menampilkan <b>🚀 Memproses Render PNG...</b> dan status job (queued/processing). Polling berlangsung setiap 1,5 detik, maksimum ±3 menit; jika timeout, panel memberi pesan dan tidak hang.</li>
+        <li>Saat selesai, muncul <b>Hasil Preview Before – After</b>: <b>Kanvas Composite (Before)</b> dan <b>Hasil AI Render (After)</b>, plus provider, fallback (jika ada), dan <b>Waktu Render</b>.</li>
+        <li>Klik <b>📥 Download PNG (Render Result)</b>. File disimpan dengan nama <span class="mono">render_{job_id}.png</span>.</li>
+        <li>Periksa hasil di layar sebelum menghapus job; riwayat tersedia di <b>Riwayat Render Proyek</b>.</li>
+      </ol>
+
+      <div class="grid-2">
+        <div class="card">
+          <h4>Yang diperiksa engine pada render</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li>Reference DNA dan Brand-Clean Invariant (bila referensi aktif).</li>
+            <li>Manifest 2D: nama, kategori, zona, dimensi, posisi, rotasi, flip, layer.</li>
+            <li>Preset, tiga slider, dan strict preservation.</li>
+            <li>Prompt pengguna disisipkan verbatim; enhanced prompt dipakai bila ada.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>Jika ada “Fallback”</h4>
+          <p class="tiny" style="margin-bottom:0">Fallback berarti render memakai jalur/model cadangan. Hasilnya tetap sebuah PNG, tetapi kualitas/konsistensi bisa berbeda. Catat fallback, periksa preview, dan jangan memilih fallback sebagai “hasil final” untuk klien tanpa review.</p>
+        </div>
+      </div>
+
+      <h3>6.6 Verifikasi hasil sebelum memakai</h3>
+      <div class="table-wrap">
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th style="width:24%">Cek</th><th style="width:26%">Yang diinginkan</th><th>Jika tidak</th></tr></thead>
+            <tbody>
+              <tr><td>Objek</td><td>Siluet/warna/dimensi mendekati aset</td><td>Naikkan strict preservation; periksa foto aset; perbaiki zona.</td></tr>
+              <tr><td>Posisi</td><td>Tidak melayang/terbenam; grounding wajar</td><td>Perbaiki kanvas/zona; jangan hanya naikkan cahaya.</td></tr>
+              <tr><td>Teks/logo</td><td>Hanya teks merek Anda; tidak ada logo referensi</td><td>Tulis teks eksplisit; pastikan referensi bersih; ulangi enhance.</td></tr>
+              <tr><td>Skala</td><td>Furnitur/produk masuk akal</td><td>Periksa P×L×T booth dan dimensi aset; sesuaikan kanvas.</td></tr>
+              <tr><td>Cahaya</td><td>Konsisten dengan preset/slider</td><td>Sesuaikan preset/slider; jangan campur dua arah.</td></tr>
+              <tr><td>Kualitas</td><td>Tidak kosmetik/poliester; tekstur realistis</td><td>Naikkan kualitas input foto; coba preset lain; periksa fallback.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         LANGKAH 07 — CHECKLIST, HASIL AKHIR & TROUBLESHOOTING
+         ============================================================ -->
+    <section class="section" id="langkah-07" aria-labelledby="step7-title">
+      <div class="step-head">
+        <div class="step-badge" aria-hidden="true"><span>Langkah</span><b>07</b></div>
+        <div>
+          <p class="section-kicker">Langkah 07 · Gate final &amp; troubleshooting</p>
+          <h2 id="step7-title">Checklist Siap Render, hasil akhir, dan penyelesaian masalah</h2>
+          <p class="step-sub">
+            Sebelum mengklik <b>Generate Final PNG</b>, jalankan checklist ini. Checklist bukan formalitas:
+            ia memastikan empat sinyal—Style DNA, peta spasial, pencahayaan, dan prompt/preservation—
+            ada dan konsisten. Jika ada yang belum, perbaiki sekarang; memperbaikinya setelah render
+            biasanya lebih mahal.
+          </p>
+          <div class="step-tags">
+            <span class="chip cyan">8 item</span>
+            <span class="chip violet">progress 0–100%</span>
+            <span class="chip fuchsia">9 skenario</span>
+          </div>
+        </div>
+      </div>
+
+      <h3>7.1 Checklist Siap Render</h3>
+      <div class="card">
+        <div class="progress-head">
+          <span class="ptitle" id="checklistTitle">Checklist Siap Render</span>
+          <span class="pct" id="checklistPct">0%</span>
+        </div>
+        <div class="progress-track" role="progressbar" aria-labelledby="checklistTitle" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="checklistTrack">
+          <i class="progress-bar" id="checklistBar"></i>
+        </div>
+        <div class="checklist">
+          <label class="check">
+            <input type="checkbox" data-check>
+            <span class="cnum">01</span>
+            <span><b>Proyek &amp; dimensi.</b> P × L × T realistis, tipe bukaan sesuai venue, dan bukan hasil mengubah ukuran saat tengah bekerja.</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" data-check>
+            <span class="cnum">02</span>
+            <span><b>Referensi aktif.</b> Ada <b>Reference Style DNA</b>; setelah aset terpasang, status menampilkan <b>Spatial Zones</b>. Referensi tidak berisi logo/teks pihak ketiga yang penting.</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" data-check>
+            <span class="cnum">03</span>
+            <span><b>Kategori &amp; zona lengkap.</b> Semua aset punya kategori dan Zona Penempatan yang benar; tidak ada “—”. Produk utama di tabletop, TV/LED di wall, lampu gantung di ceiling, furnitur di floor.</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" data-check>
+            <span class="cnum">04</span>
+            <span><b>Dimensi &amp; grounding.</b> P × L × T aset akurat; setiap <b>tabletop</b> punya meja/rak penyangga; <b>wall</b> sejajar backdrop; <b>floor</b> menumpu di lantai; tidak ada item melayang.</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" data-check>
+            <span class="cnum">05</span>
+            <span><b>Komposisi.</b> Jalur pejalan kaki terbuka, furnitur besar tidak menumpuk, hero product terlihat, dan item fleksibel tidak menutupi fokus.</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" data-check>
+            <span class="cnum">06</span>
+            <span><b>Pencahayaan.</b> Preset sesuai segmen industri; Intensity/Warmth/Ambience diperiksa; <b>Sinkron Cahaya</b> dipakai bila referensinya sudah tepat; status <b>Tersimpan</b>.</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" data-check>
+            <span class="cnum">07</span>
+            <span><b>Prompt &amp; preservation.</b> Prompt memakai rumus; teks merek ditulis eksplisit dan hanya milik Anda; <b>Strict Object Preservation</b> sesuai kebutuhan (umumnya 80–95 untuk aset asli).</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" data-check>
+            <span class="cnum">08</span>
+            <span><b>Enhance &amp; siap generate.</b> <b>Enhance Prompt</b> sudah dijalankan; hasil dibaca; zona/reference aktif; tidak ada fallback yang meragukan; siap <b>Generate Final PNG</b>.</span>
+          </label>
+        </div>
+        <div class="checklist-summary">
+          <span id="checklistSummary">Belum ada item dipilih.</span>
+          <div class="row">
+            <button class="btn" id="checklistReset" type="button">Reset checklist</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout tip">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v18"/><path d="M5 8h14"/><path d="M7 21h10"/></svg>
+        <div class="ctext"><strong>Cara pakai:</strong> centang item yang <em>sudah benar</em>, bukan item yang “kemungkinan besar benar”. Jika 100% tapi hasil masih kurang, masalahnya biasanya di input (foto/dimensi/prompt), bukan di checklist.</div>
+      </div>
+
+      <h4>Jika belum 100%: urutan perbaikan yang hemat waktu</h4>
+      <ol>
+        <li><b>Zona &amp; grounding</b> (item 03–04): paling sering penyebab barang melayang/terlalu besar. Perbaiki di panel aset dan kanvas.</li>
+        <li><b>Dimensi &amp; skala</b> (item 01, 04): periksa P×L×T booth dan dimensi aset.</li>
+        <li><b>Komposisi</b> (item 05): rapikan jalur, layer, dan penyangga.</li>
+        <li><b>Pencahayaan</b> (item 06): satu preset, satu slider per iterasi.</li>
+        <li><b>Prompt &amp; preservation</b> (item 07–08): perbaiki teks, lalu enhance ulang.</li>
+      </ol>
+
+      <h3>7.2 Generate &amp; unduh: rangkuman tindakan</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4>Saat siap</h4>
+          <ol class="tiny" style="margin-bottom:0">
+            <li>Pastikan progress checklist 100% dan status <b>Tersimpan</b>.</li>
+            <li>Klik <b>🖼️ Generate Final PNG</b>.</li>
+            <li>Tunggu status berubah menjadi completed; periksa Before–After.</li>
+            <li>Klik <b>📥 Download PNG (Render Result)</b>.</li>
+            <li>Simpan nama file yang jelas; catat preset, strict, dan prompt yang berhasil.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h4>Setelah mengunduh</h4>
+          <ul class="tiny" style="margin-bottom:0">
+            <li>Periksa resolusi/detail di ukuran sebenarnya, bukan hanya thumbnail.</li>
+            <li>Jika untuk cetak, pastikan resolusi dan warna sesuai kebutuhan vendor.</li>
+            <li>Simpan job/riwayat agar bisa direproduksi atau dimodifikasi.</li>
+            <li>Jika perlu revisi, ubah satu variabel (prompt, strict, atau slider) sebelum render berikutnya.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="callout important">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><path d="M12 17.2v.1"/></svg>
+        <div class="ctext"><strong>Jangan menempelkan hasil sebagai final tanpa review.</strong> AI bisa menghasilkan sesuatu yang secara visual meyakinkan tetapi salah scale, ada teks berubah, atau ada objek yang tidak diminta. Selalu bandingkan dengan aset dan denah.</div>
+      </div>
+
+      <section class="section" id="troubleshooting" aria-labelledby="trouble-title" style="scroll-margin-top:104px">
+        <div class="step-head" style="grid-template-columns:72px minmax(0,1fr)">
+          <div class="step-badge" aria-hidden="true"><span>!</span><b>?</b></div>
+          <div>
+            <p class="section-kicker">Referensi cepat</p>
+            <h2 id="trouble-title">Troubleshooting: masalah umum &amp; solusi tepat</h2>
+            <p class="step-sub">Buka satu masalah pada satu waktu. Perbaiki penyebab, bukan gejala. Setiap jawaban menyebut label UI dan langkah konkret.</p>
+          </div>
+        </div>
+
+        <div class="row no-print" style="margin:0 0 14px">
+          <button class="btn" type="button" data-details-all="open">Buka semua</button>
+          <button class="btn" type="button" data-details-all="close">Tutup semua</button>
+        </div>
+
+        <div class="accordion">
+          <details class="trouble">
+            <summary><span class="q">1. Barang melayang / salah posisi vertikal<small>Zona Penempatan tidak sesuai cara objek berada di ruang</small></span><span class="plus" aria-hidden="true">+</span></summary>
+            <div class="body">
+              <p>Penyebab paling umum: aset diberi <b>floor</b> tetapi tidak ada penyangga, atau diberi <b>tabletop</b> tanpa meja/rak di bawahnya, atau <b>wall</b>/<b>ceiling</b> dipakai untuk objek yang menumpu.</p>
+              <ul>
+                <li>Periksa <b>Zona Penempatan</b> di kartu aset; gunakan <b>Edit</b> jika salah.</li>
+                <li>Untuk <b>tabletop</b>, pastikan meja/rak ada di kanvas dan berada tepat di bawah.</li>
+                <li>Untuk <b>wall</b>/<b>ceiling</b>, pastikan objek sejajar area dinding/plafon, bukan di tengah lantai.</li>
+                <li>Periksa <b>Y (px)</b> di Inspector; naikkan/turunkan 1–10 px untuk grounding.</li>
+              </ul>
+              <div class="fix"><b>Solusi:</b> perbaiki zona dulu; jika perlu tambahkan penyangga (meja/rak) atau ubah zona. Jangan menaikkan intensity untuk menutupi kelonggaran.</div>
+            </div>
+          </details>
+
+          <details class="trouble">
+            <summary><span class="q">2. Bentuk produk/furnitur berubah dari foto asli<small>Preservation terlalu rendah atau foto aset buruk</small></span><span class="plus" aria-hidden="true">+</span></summary>
+            <div class="body">
+              <p>AI sedang ditafsirkan banyak. Naikkan <b>Strict Object Preservation</b> ke kisaran <b>80–95</b> (mis. 85 default atau 90 untuk aset asli). Pastikan foto aset tajam, tidak buram, dengan pencahayaan cukup dan seluruh objek terlihat.</p>
+              <ul>
+                <li>Periksa foto aset: fokus, resolusi, tidak ada gerakan/blur.</li>
+                <li>Pastikan kategori/zona benar; objek yang salah zona bisa “bertanya” pada geometri yang berbeda.</li>
+                <li>Jangan turunkan preservation sambil mengharapkan bentuk tetap; itu kontradiktif.</li>
+              </ul>
+              <div class="fix"><b>Solusi:</b> naikkan ke 80–95, perbaiki foto, ulangi <b>Enhance Prompt</b> &amp; render. Jika tetap berubah, upload ulang aset dengan foto lebih rapi.</div>
+            </div>
+          </details>
+
+          <details class="trouble">
+            <summary><span class="q">3. Logo/teks dari gambar referensi malah ikut terbawa<small>Brand-Clean Invariant dan ketelitian prompt</small></span><span class="plus" aria-hidden="true">+</span></summary>
+            <div class="body">
+              <p>Engine menetapkan <b>Brand-Clean Invariant</b>: hanya arsitektur, material, struktur, aksen cahaya, dan sudut kamera yang diambil—tidak boleh menyalin logo, URL, atau teks signage pihak ketiga. Jika tetap muncul, referensi kemungkinan terlalu kaya teks/logo, atau prompt tidak menegaskan teks milik Anda.</p>
+              <ul>
+                <li>Ganti referensi dengan gambar bersih, atau crop bagian berisi logo/teks.</li>
+                <li>Tulis teks merek Anda secara eksplisit di prompt, lokasi, dan ejaan yang diinginkan.</li>
+                <li>Hindari frasa “seperti gambar referensi” untuk teks; arahkan ke gaya, bukan isian.</li>
+                <li>Jalankan <b>Enhance Prompt</b> dan baca hasil; pastikan instruksi teks tidak tertinggal.</li>
+              </ul>
+              <div class="fix"><b>Solusi:</b> bersihkan referensi, tulis brand text eksplisit, dan/atau ganti referensi. Jangan bergantung pada kemampuan model untuk “menghapus” logo yang jelas.</div>
+            </div>
+          </details>
+
+          <details class="trouble">
+            <summary><span class="q">4. Ukuran barang terasa terlalu raksasa atau terlalu kecil<small>Dimensi aset, skala booth, atau skala kanvas</small></span><span class="plus" aria-hidden="true">+</span></summary>
+            <div class="body">
+              <p>Skala ditentukan oleh dimensi aset (cm), panjang booth (P) untuk px/cm, dan posisi/ukuran item di kanvas. Salah satu titik berikut bisa membuat rasa skala salah.</p>
+              <ul>
+                <li>Periksa <b>Panjang (P)</b> booth; P terlalu kecil membuat 1 cm menjadi banyak px (objek tampak besar).</li>
+                <li>Periksa dimensi <b>Panjang/Lebar/Tinggi</b> aset; harga jual bukan ukuran. Ukur benda asli.</li>
+                <li>Di kanvas, periksa <b>Scale</b> dan <b>Width/Height</b>; jangan menebak—pakai nudge dan field angka.</li>
+                <li>Jika satu aset sangat berbeda, bandingkan dengan furnitur acuan (meja/kursi).</li>
+              </ul>
+              <div class="fix"><b>Solusi:</b> koreksi dimensi aset dan/atau P booth; sesuaikan skala kanvas. Jika baru mengubah P, periksa ulang semua objek karena skala seluruh kanvas berubah.</div>
+            </div>
+          </details>
+
+          <details class="trouble">
+            <summary><span class="q">5. Pencahayaan terlalu gelap / terlalu silau<small>Preset, Intensity, Warmth, Ambience, dan Sinkron Cahaya</small></span><span class="plus" aria-hidden="true">+</span></summary>
+            <div class="body">
+              <p>Terlalu gelap: naikkan <b>Intensity</b> sedikit (mis. 0,1–0,2), periksa <b>Ambience</b>, dan pastikan preset bukan yang terlalu gelap. Terlalu silau: turunkan <b>Intensity</b>, kurangi <b>Warmth</b> jika warna terbakar, dan pertimbangkan preset yang lebih netral.</p>
+              <ul>
+                <li>Ubah satu slider per iterasi; catat kombinasi yang berhasil.</li>
+                <li>Gunakan <b>Sinkron Cahaya</b> jika referensi memiliki profil pencahayaan yang jelas.</li>
+                <li>Jangan max-out Intensity; cahaya ekstrem bisa membuat bayangan/kontras kehilangan detail.</li>
+              </ul>
+              <div class="fix"><b>Solusi:</b> sesuaikan preset + 2 slider paling relevan, pastikan status <b>Tersimpan</b>, lalu enhance/render ulang.</div>
+            </div>
+          </details>
+
+          <details class="trouble">
+            <summary><span class="q">6. Background foto barang tidak terpotong rapi<small>Kualitas foto &amp; jalur background removal</small></span><span class="plus" aria-hidden="true">+</span></summary>
+            <div class="body">
+              <p>Background removal diproses API eksternal (BiRefNet/RMBG), bukan model lokal. Hasil terbaik butuh latar kontras, pencahayaan rata, dan objek utuh. Jika ada sisakan rambut/kerangka atau objek “menempel” latar, ambil ulang foto.</p>
+              <ul>
+                <li>Ambil foto dengan latar polos dan kontras (putih untuk objek gelap, dll.).</li>
+                <li>Hindari flash langsung, refleksi, dan bayangan objek ke latar.</li>
+                <li>Periksa kartu aset: status <b>bg dihapus</b> atau <b>bg asli</b>. Jika bg asli, unggah ulang foto yang lebih bersih.</li>
+              </ul>
+              <div class="fix"><b>Solusi:</b> ambil ulang foto dengan latar kontras; ukuran &lt; 10 MB; format JPG/PNG/WEBP. Jangan menambahkan latar kompleks untuk “menutupi” hasil potong.</div>
+            </div>
+          </details>
+
+          <details class="trouble">
+            <summary><span class="q">7. Hasil terlalu kaku seperti kolase 2D<small>Strict preservation terlalu tinggi atau kurang perspektif</small></span><span class="plus" aria-hidden="true">+</span></summary>
+            <div class="body">
+              <p>Jika hasil terasa “ditempel”, coba turunkan <b>Strict Object Preservation</b> sedikit ke kisaran <b>65–75</b> agar perspektif 3D dan bayangan kontak menyatu alami. Ini masih relatif ketat, tetapi lebih luasaan dari 85–100.</p>
+              <ul>
+                <li>Jangan turun ke bawah 40 jika identitas aset penting; 40–74 adalah Balanced Integration.</li>
+                <li>Pastikan bayangan kontak ada di kanvas/objek; jika tidak, turunkan preservation saja tidak cukup—tambahkan konteks bayangan di prompt.</li>
+                <li>Untuk aset asli yang harus identik, pertimbangkan menahannya di 80–95 dan perbaiki komposisi, bukan melembutkan semua.</li>
+              </ul>
+              <div class="fix"><b>Solusi:</b> coba 65–75 untuk hasil yang lebih natural; pertahankan ≥75 bila siluet/warna wajib akurat. Lakukan iterasi kecil, bukan loncatan ke 0.</div>
+            </div>
+          </details>
+
+          <details class="trouble">
+            <summary><span class="q">8. Render timeout, gagal, atau muncul fallback<small>Status job, jaringan, dan provider</small></span><span class="plus" aria-hidden="true">+</span></summary>
+            <div class="body">
+              <p>Polling berlangsung ±3 menit (120 poll × 1,5 detik). Jika timeout, panel memberi pesan dan berhenti memantau. Fallback berarti render memakai jalur/model cadangan; hasil tetap PNG tetapi kualitas bisa berbeda.</p>
+              <ul>
+                <li>Tunggu sesaat, lalu klik <b>Generate Final PNG</b> lagi.</li>
+                <li>Periksa koneksi dan status backend; hindari membuka banyak render besar secara bersamaan.</li>
+                <li>Jika ada <b>Fallback</b>, periksa preview dan jangan langsung jadikan final untuk klien.</li>
+                <li>Jika prompt sangat panjang/kompleks, sederhanakan dulu dan split konsep bila perlu.</li>
+              </ul>
+              <div class="fix"><b>Solusi:</b> ulangi dengan catatan; periksa fallback/penyebab. Jika berulang, hubungi administrator platform dan catat waktu, project, dan error message.</div>
+            </div>
+          </details>
+
+          <details class="trouble">
+            <summary><span class="q">9. Upload gagal, melewati batas, atau format tidak didukung<small>Batas 10 MB, tipe file, dan koneksi</small></span><span class="plus" aria-hidden="true">+</span></summary>
+            <div class="body">
+              <p>Form menerima <b>JPG, PNG, WEBP</b>, maksimum <b>10 MB</b>. Jika melebihi atau format salah, upload tidak akan berjalan. Pastikan file benar dan ukuran di bawah batas.</p>
+              <ul>
+                <li>Konversi ke JPG/PNG/WEBP dan kompres secara wajar tanpa kehilangan fokus.</li>
+                <li>Periksa batas 10 MB; jika sangat besar, potong resolusi (bukan kualitas fokus).</li>
+                <li>Coba koneksi lain / mode browser lain jika upload macet.</li>
+              </ul>
+              <div class="fix"><b>Solusi:</b> ubah format/ukuran, lalu unggah ulang. Perhatikan pesan error spesifik; jangan mengulang tanpa perubahan.</div>
+            </div>
+          </details>
+        </div>
+
+        <div class="callout note" style="margin-top:18px">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>
+          <div class="ctext"><strong>Belum cocok?</strong> Catat: label tombol/field yang Anda gunakan, nilai strict/preset/slider, jumlah aset, dan pesan error (jika ada). Info ini membantu administrator atau membantu Anda mencoba variabel yang berbeda dengan sistematis.</div>
+        </div>
+      </section>
+    </section>
+
+    <!-- ============================================================
+         PENUTUP
+         ============================================================ -->
+    <section class="section" id="penutup" aria-labelledby="close-title">
+      <div class="card" style="margin-top:10px">
+        <p class="section-kicker">Penutup</p>
+        <h2 id="close-title" style="font-size:clamp(1.4rem,2.4vw,1.9rem)">Jalan tercepat menit terakhir</h2>
+        <div class="grid-3" style="margin-top:12px">
+          <div>
+            <p class="tiny" style="margin:0 0 4px"><b>10 menit</b></p>
+            <p class="tiny" style="margin:0">Buat project → unggah 5–10 aset penting → susun floor + counter + tabletop → pilih preset → enhance → generate.</p>
+          </div>
+          <div>
+            <p class="tiny" style="margin:0 0 4px"><b>Jika hasil kurang akurat</b></p>
+            <p class="tiny" style="margin:0">Perbaiki zona/dimensi dulu, sesuaikan strict, lalu prompt. Jangan menambah aset sebagai solusi satu-satunya.</p>
+          </div>
+          <div>
+            <p class="tiny" style="margin:0 0 4px"><b>Jika ingin konsisten</b></p>
+            <p class="tiny" style="margin:0">Simpan kombinasi preset/slider/strict yang berhasil sebagai “resep” proyek berikutnya; gunakan checklist sebelum setiap render.</p>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <p class="tiny" style="margin:0">
+          Dokumen ini dibuat berdasarkan audit kode dan label UI Booth AI Studio (frontend/backend) serta
+          diselenggarakan sebagai halaman statis self-contained. Label, batas, dan perilaku dapat berubah
+          seiring pengembangan; selalu merujuk layar aplikasi terbaru. Untuk membuka kerja: <a href="https://imaging.apologets.com" target="_blank" rel="noopener">imaging.apologets.com</a>.
+        </p>
+        <p class="tiny" style="margin:8px 0 0">
+          <span class="chip">Booth AI Studio</span>
+          <span class="chip cyan">Panduan v1.0</span>
+          <span class="chip violet">7 langkah</span>
+          <span class="chip fuchsia">Checklist + troubleshooting</span>
+        </p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---------- reading progress ---------- */
+  var progress = document.getElementById("progress");
+  function updateProgress() {
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    var pct = max > 0 ? Math.min(100, Math.max(0, (window.scrollY / max) * 100)) : 0;
+    if (progress) progress.style.width = pct + "%";
+  }
+  window.addEventListener("scroll", updateProgress, { passive: true });
+  window.addEventListener("resize", updateProgress);
+  updateProgress();
+
+  /* ---------- mobile TOC drawer ---------- */
+  var menuBtn = document.getElementById("menuBtn");
+  var scrim = document.getElementById("scrim");
+  var sidebar = document.getElementById("toc");
+
+  function closeToc() {
+    document.body.classList.remove("toc-open");
+    if (scrim) scrim.hidden = true;
+    if (menuBtn) menuBtn.setAttribute("aria-expanded", "false");
+  }
+  if (menuBtn) {
+    menuBtn.addEventListener("click", function () {
+      var open = document.body.classList.toggle("toc-open");
+      if (scrim) scrim.hidden = !open;
+      menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+  }
+  if (scrim) scrim.addEventListener("click", closeToc);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeToc();
+  });
+  document.querySelectorAll("#tocList a").forEach(function (link) {
+    link.addEventListener("click", closeToc);
+  });
+
+  /* ---------- scroll spy ---------- */
+  var links = Array.prototype.slice.call(document.querySelectorAll("#tocList a[href^='#']"));
+  var map = {};
+  links.forEach(function (link) {
+    var id = link.getAttribute("href").slice(1);
+    var el = document.getElementById(id);
+    if (el) map[id] = { link: link, el: el };
+  });
+  var targets = Object.keys(map).map(function (id) { return map[id].el; }).filter(Boolean);
+
+  if ("IntersectionObserver" in window && targets.length) {
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        var id = entry.target.id;
+        links.forEach(function (link) {
+          link.classList.toggle("active", link.getAttribute("href") === "#" + id);
+        });
+      });
+    }, { rootMargin: "-18% 0px -72% 0px", threshold: 0.01 });
+
+    targets.forEach(function (el) { observer.observe(el); });
+  } else {
+    window.addEventListener("scroll", function () {
+      var pos = window.scrollY + 160;
+      var current = targets[0];
+      targets.forEach(function (el) { if (el.offsetTop <= pos) current = el; });
+      links.forEach(function (link) {
+        link.classList.toggle("active", current && link.getAttribute("href") === "#" + current.id);
+      });
+    }, { passive: true });
+  }
+
+  /* ---------- copy templates ---------- */
+  var copyTimer = null;
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-copy]");
+    if (!btn) return;
+    var src = document.querySelector(btn.getAttribute("data-copy"));
+    if (!src) return;
+    var text = src.innerText || src.textContent || "";
+    var done = function () {
+      btn.classList.add("copied");
+      var label = btn.textContent;
+      btn.textContent = "Tersalin!";
+      window.clearTimeout(copyTimer);
+      copyTimer = window.setTimeout(function () {
+        btn.classList.remove("copied");
+        btn.textContent = label;
+      }, 1800);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(function () {
+        fallbackCopy(text, done);
+      });
+    } else {
+      fallbackCopy(text, done);
+    }
+  });
+
+  function fallbackCopy(text, done) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.left = "-9999px";
+    document.body.appendChild(area);
+    area.select();
+    try {
+      document.execCommand("copy");
+      done();
+    } catch (err) { /* ignore */ }
+    document.body.removeChild(area);
+  }
+
+  /* ---------- checklist ---------- */
+  var boxes = Array.prototype.slice.call(document.querySelectorAll("[data-check]"));
+  var bar = document.getElementById("checklistBar");
+  var pct = document.getElementById("checklistPct");
+  var summary = document.getElementById("checklistSummary");
+  var track = document.getElementById("checklistTrack");
+  var reset = document.getElementById("checklistReset");
+
+  function updateChecklist() {
+    var total = boxes.length;
+    var done = boxes.filter(function (b) { return b.checked; }).length;
+    var value = total ? Math.round((done / total) * 100) : 0;
+    if (bar) bar.style.width = value + "%";
+    if (pct) pct.textContent = value + "%";
+    if (track) track.setAttribute("aria-valuenow", String(value));
+    if (summary) {
+      if (total === 0) summary.textContent = "Belum ada item dipilih.";
+      else if (done === total) summary.textContent = "Semua item tercentang — siap generate. Lanjut ke Generate Final PNG.";
+      else summary.textContent = done + " dari " + total + " item tercentang · " + (total - done) + " perlu diperbaiki.";
+    }
+  }
+
+  boxes.forEach(function (box) { box.addEventListener("change", updateChecklist); });
+  if (reset) reset.addEventListener("click", function () {
+    boxes.forEach(function (box) { box.checked = false; });
+    updateChecklist();
+    if (boxes[0]) boxes[0].querySelector("input") && boxes[0].querySelector("input").focus();
+  });
+  updateChecklist();
+
+  /* ---------- accordion bulk ---------- */
+  var detailButtons = document.querySelectorAll("[data-details-all]");
+  detailButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var mode = btn.getAttribute("data-details-all");
+      document.querySelectorAll("details.trouble").forEach(function (d) {
+        d.open = mode === "open";
+      });
+    });
+  });
+
+  /* ---------- print ---------- */
+  function doPrint() { window.print(); }
+  var printBtns = document.querySelectorAll("#printBtn, #printBtn2");
+  printBtns.forEach(function (b) { b.addEventListener("click", doPrint); });
+
+  /* ---------- smooth anchor offset (progressive enhancement) ---------- */
+  document.querySelectorAll('a[href^="#"]').forEach(function (a) {
+    a.addEventListener("click", function (e) {
+      var id = a.getAttribute("href");
+      if (!id || id === "#" || id.length < 2) return;
+      var target = document.getElementById(id.slice(1));
+      if (!target) return;
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      e.preventDefault();
+      var top = target.getBoundingClientRect().top + window.pageYOffset - 104;
+      window.scrollTo({ top: top, behavior: "smooth" });
+      history.replaceState(null, "", id);
+    });
+  });
+})();
+</script>
+</body>
+</html>
+
