@@ -1,86 +1,246 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+import json
+import logging
+from typing import Any, List, Optional
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
+
 from app.db.session import get_db, AsyncSessionLocal
 from app.api.routes.auth import get_current_admin
-from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from app.db.models import CuratedReference, AiModelLora, RabPricingConfig, User, Project, RenderJob, LoraTrainingJob
-from app.schemas.reference import ReferenceCreate, Reference
+from sqlalchemy import func, or_, select
+from app.db.models import (
+    AiModelLora,
+    CuratedReference,
+    LoraTrainingJob,
+    Project,
+    RabPricingConfig,
+    ReferenceCategory,
+    ReferenceHarvestJob,
+    RenderJob,
+    User,
+)
+from app.schemas.reference import (
+    HarvestKeywordsRequest,
+    HarvestAllStylesRequest,
+    IngestUrlsRequest,
+    Reference,
+    ReferenceUpdate,
+)
 from app.schemas.lora import LoRATrainCreate, LoRA
 from app.schemas.rab import RabConfigUpdate, RabConfig
 from app.services.system_monitor import get_system_metrics
-from typing import List, Optional
-import hashlib
-from PIL import Image
-import io
+from app.services.reference_classifier import classify_reference
+from app.services.reference_harvester import store_uploaded_image
+from app.services.reference_jobs import run_reference_job
+from app.services.reference_utils import enrich_reference
+
+logger = logging.getLogger("booth.admin.references")
+
+
+def _to_reference(ref: CuratedReference) -> Reference:
+    return Reference.model_validate(enrich_reference(ref))
+
+
+async def _primary_style_slug(db: AsyncSession, slugs: list[str]) -> str | None:
+    """Pilih slug style aktif sesuai urutan pemilihan; fallback slug pertama.
+
+    Menjaga urutan dari `category_slugs` yang dikirim klien (frontend mengirim
+    daftar terurut), bukan kebetulan urutan baris di DB.
+    """
+    if not slugs:
+        return None
+    rows = (
+        await db.scalars(
+            select(ReferenceCategory.slug).where(
+                ReferenceCategory.slug.in_(slugs),
+                ReferenceCategory.dimension == "style",
+                ReferenceCategory.is_active.is_(True),
+            )
+        )
+    ).all()
+    style_slugs = set(rows)
+    for slug in slugs:
+        if slug in style_slugs:
+            return slug
+    return slugs[0]
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(get_current_admin)])
 
 @router.get("/references", response_model=List[Reference])
-async def get_references(db: Session = Depends(get_db), category: Optional[str] = None, status: Optional[str] = None):
-    query = select(CuratedReference)
-    if category:
-        query = query.where(CuratedReference.category_slug == category)
-    if status:
-        query = query.where(CuratedReference.status == status)
-    return db.scalars(query).all()
-
-@router.post("/references/upload")
-async def upload_reference(
-    file: UploadFile = File(...),
-    category_slug: str = "tech-minimalist",
-    db: Session = Depends(get_db)
+async def get_references(
+    db: AsyncSession = Depends(get_db),
+    status: Optional[str] = Query(default=None, max_length=20),
+    style: Optional[str] = Query(default=None, max_length=80),
+    category: Optional[str] = Query(default=None, max_length=80),
+    q: Optional[str] = Query(default=None, max_length=200),
+    limit: int = Query(default=60, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    page: Optional[int] = Query(default=None, ge=1),
 ):
-    # Basic validation
-    image = Image.open(file.file)
-    if image.width < 600 or image.height < 400:
-        raise HTTPException(status_code=400, detail="Resolution too low")
-    
-    # Hash
-    content = await file.read()
-    hash_obj = hashlib.sha256(content)
-    file_hash = hash_obj.hexdigest()
-    
-    # Check duplicate
-    # (Simplified for brevity - assumes logic for checking exists, or just skipping here)
-    
-    # Create object
-    ref = CuratedReference(
-        image_url=f"/storage/refs/{file_hash}.png", # Mock URL
-        category_slug=category_slug,
-        resolution=f"{image.width}x{image.height}"
-    )
-    db.add(ref)
-    db.commit()
-    return ref
+    """Daftar referensi untuk moderasi, filter status/style/q & paginasi.
+
+    Mengembalikan list penuh yang ter-enrich (category_slugs parsed, thumbnail
+    fallback, updated_at). Tidak memakai Literal kategori lama, sehingga 60+ baris
+    dengan slug canonical tidak lagi 500.
+    """
+    filters: list[Any] = []
+    normalized_status = (status or "").strip().lower()
+    if normalized_status and normalized_status not in {"semua", "all", "*"}:
+        filters.append(CuratedReference.status == normalized_status)
+
+    style_slug = (style or "").strip()
+    if style_slug:
+        filters.append(
+            or_(
+                CuratedReference.category_slug == style_slug,
+                CuratedReference.primary_style_slug == style_slug,
+                CuratedReference.category_slugs.like(f'%"{style_slug}"%'),
+            )
+        )
+
+    category_slug = (category or "").strip()
+    if category_slug:
+        filters.append(
+            or_(
+                CuratedReference.category_slug == category_slug,
+                CuratedReference.category_slugs.like(f'%"{category_slug}"%'),
+            )
+        )
+
+    query_text = (q or "").strip()
+    if query_text:
+        like = f"%{query_text}%"
+        filters.append(
+            or_(
+                CuratedReference.caption_text.ilike(like),
+                CuratedReference.category_slug.ilike(like),
+                CuratedReference.category_slugs.ilike(like),
+                CuratedReference.style_tags.ilike(like),
+                CuratedReference.primary_style_slug.ilike(like),
+                CuratedReference.prompt_blueprint.ilike(like),
+                CuratedReference.source_url.ilike(like),
+                CuratedReference.source_domain.ilike(like),
+            )
+        )
+
+    if page and page > 1:
+        offset = (page - 1) * limit
+
+    stmt = select(CuratedReference)
+    if filters:
+        stmt = stmt.where(*filters)
+    rows = (
+        await db.scalars(
+            stmt.order_by(CuratedReference.created_at.desc()).offset(offset).limit(limit)
+        )
+    ).all()
+    return [_to_reference(row) for row in rows]
+
+
+@router.post(
+    "/references/upload",
+    response_model=Reference,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_reference(
+    files: list[UploadFile] = File(default=[]),
+    file: Optional[UploadFile] = File(default=None),
+    auto_approve: bool = Form(default=True),
+):
+    """Upload satu/lebih gambar ke kanonik, proses WebP+thumb+dHash, klasifikasi.
+
+    Mendukung field `file` tunggal maupun `files` multi-file. `auto_approve`
+    dipatuhi ketat: False => pending (meski vision valid), True => keputusan
+    vision/quality. Mengembalikan record hasil (yang pertama valid/duplikat).
+    """
+    uploads: list[UploadFile] = []
+    if file is not None:
+        uploads.append(file)
+    uploads.extend(item for item in files if item is not None)
+    if not uploads:
+        raise HTTPException(400, "Kirim minimal satu file (field `file` atau `files`)")
+
+    first_error: Exception | None = None
+    primary: dict[str, Any] | None = None
+    for upload in uploads:
+        content = await upload.read()
+        if not content:
+            continue
+        try:
+            result = await store_uploaded_image(
+                content,
+                upload.filename or "reference.png",
+                auto_approve=auto_approve,
+                auto_classify=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - validasi gambar aman untuk user
+            if first_error is None:
+                first_error = exc
+            continue
+        if primary is None:
+            primary = result
+
+    if primary is None:
+        raise HTTPException(400, f"Gambar tidak valid: {first_error or 'tidak ada file'}")
+
+    async with AsyncSessionLocal() as db:
+        ref = await db.get(CuratedReference, primary["id"])
+        if ref is None:
+            raise HTTPException(500, "Referensi hasil upload tidak ditemukan")
+        return _to_reference(ref)
+
 
 @router.patch("/references/{ref_id}", response_model=Reference)
-async def update_reference(ref_id: str, data: dict, db: Session = Depends(get_db)):
-    ref = db.scalar(select(CuratedReference).where(CuratedReference.id == ref_id))
+async def update_reference(
+    ref_id: str, data: ReferenceUpdate, db: AsyncSession = Depends(get_db)
+):
+    ref = await db.scalar(select(CuratedReference).where(CuratedReference.id == ref_id))
     if not ref:
         raise HTTPException(status_code=404, detail="Not found")
-    for key, value in data.items():
-        setattr(ref, key, value)
-    db.commit()
-    db.refresh(ref)
-    return ref
+
+    updates = data.model_dump(exclude_unset=True)
+
+    if updates.get("category_slugs") is not None:
+        slugs = updates["category_slugs"]
+        if isinstance(slugs, str):
+            slugs = json.loads(slugs) if slugs else []
+        if not isinstance(slugs, list):
+            raise HTTPException(422, "category_slugs harus array atau JSON string")
+        cleaned = [str(slug).strip() for slug in slugs if str(slug).strip()]
+        if not cleaned:
+            raise HTTPException(422, "category_slugs tidak boleh kosong")
+        ref.category_slugs = json.dumps(cleaned)
+        if updates.get("category_slug") is None:
+            ref.category_slug = await _primary_style_slug(db, cleaned) or cleaned[0]
+
+    if updates.get("category_slug"):
+        ref.category_slug = str(updates["category_slug"]).strip()
+
+    for key in ("caption_text", "status", "lighting_profile", "prompt_blueprint"):
+        if key in updates and updates[key] is not None:
+            setattr(ref, key, updates[key])
+
+    await db.commit()
+    await db.refresh(ref)
+    return _to_reference(ref)
+
 
 @router.delete("/references/{ref_id}")
-async def delete_reference(ref_id: str, db: Session = Depends(get_db)):
-    ref = db.scalar(select(CuratedReference).where(CuratedReference.id == ref_id))
+async def delete_reference(ref_id: str, db: AsyncSession = Depends(get_db)):
+    ref = await db.scalar(select(CuratedReference).where(CuratedReference.id == ref_id))
     if not ref:
         raise HTTPException(status_code=404, detail="Not found")
-    db.delete(ref)
-    db.commit()
+    await db.delete(ref)
+    await db.commit()
     return {"ok": True}
 
 # LoRA
 @router.get("/loras", response_model=List[LoRA])
-async def get_loras(db: Session = Depends(get_db)):
-    return db.scalars(select(AiModelLora)).all()
+async def get_loras(db: AsyncSession = Depends(get_db)):
+    return (await db.scalars(select(AiModelLora))).all()
 
 @router.post("/loras/train", response_model=LoRA)
-async def train_lora(data: LoRATrainCreate, db: Session = Depends(get_db)):
+async def train_lora(data: LoRATrainCreate, db: AsyncSession = Depends(get_db)):
     lora = AiModelLora(
         name=data.name,
         category_slug=data.category_slug,
@@ -89,35 +249,36 @@ async def train_lora(data: LoRATrainCreate, db: Session = Depends(get_db)):
         training_status="ready" # Mocked to ready immediately for testing
     )
     db.add(lora)
-    db.commit()
+    await db.commit()
+    await db.refresh(lora)
     return lora
 
 @router.patch("/loras/{lora_id}", response_model=LoRA)
-async def toggle_lora(lora_id: str, is_active: bool, db: Session = Depends(get_db)):
-    lora = db.scalar(select(AiModelLora).where(AiModelLora.id == lora_id))
+async def toggle_lora(lora_id: str, is_active: bool, db: AsyncSession = Depends(get_db)):
+    lora = await db.scalar(select(AiModelLora).where(AiModelLora.id == lora_id))
     if not lora:
         raise HTTPException(status_code=404, detail="Not found")
     lora.is_active = is_active
-    db.commit()
-    db.refresh(lora)
+    await db.commit()
+    await db.refresh(lora)
     return lora
 
 # RAB
 @router.get("/rab-config", response_model=RabConfig)
-async def get_rab(db: Session = Depends(get_db)):
-    configs = db.scalars(select(RabPricingConfig)).all()
+async def get_rab(db: AsyncSession = Depends(get_db)):
+    configs = (await db.scalars(select(RabPricingConfig))).all()
     return {"pricing": {c.item_key: float(c.price_per_unit) for c in configs}}
 
 @router.put("/rab-config")
-async def update_rab(data: RabConfigUpdate, db: Session = Depends(get_db)):
+async def update_rab(data: RabConfigUpdate, db: AsyncSession = Depends(get_db)):
     for key, val in data.pricing.items():
-        conf = db.scalar(select(RabPricingConfig).where(RabPricingConfig.item_key == key))
+        conf = await db.scalar(select(RabPricingConfig).where(RabPricingConfig.item_key == key))
         if conf:
             conf.price_per_unit = int(val)
         else:
             new_conf = RabPricingConfig(item_key=key, label=key, unit="unit", price_per_unit=int(val))
             db.add(new_conf)
-    db.commit()
+    await db.commit()
     return {"ok": True}
 
 @router.get("/system-monitor")
@@ -196,3 +357,124 @@ async def activate_lora_job(job_id: str, db: AsyncSession = Depends(get_db)):
 # System Monitor
 # (Redundant declaration removed)
 
+
+def _job_to_dict(job: ReferenceHarvestJob) -> dict[str, Any]:
+    return {
+        "id": job.id,
+        "type": job.type,
+        "status": job.status,
+        "processed_count": job.processed_count,
+        "approved_count": job.approved_count,
+        "pending_count": job.pending_count,
+        "rejected_count": job.rejected_count,
+        "duplicate_count": job.duplicate_count,
+        "failed_count": job.failed_count,
+        "error_log": job.error_log,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+    }
+
+
+@router.post("/references/harvest-keywords")
+async def harvest_keywords(
+    background: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    payload: HarvestKeywordsRequest | None = None,
+):
+    """Mulai job harvest keyword nyata (DDGS -> WebP/dHash -> Vision -> DB)."""
+    if payload is None:
+        raise HTTPException(422, "Body wajib berisi `keywords`")
+    job = ReferenceHarvestJob(type="keyword", status="queued")
+    db.add(job)
+    await db.commit()
+    await db.refresh(job)
+    background.add_task(run_reference_job, job.id, "keyword", payload.model_dump())
+    return {"job_id": job.id, "status": "queued", "type": "keyword"}
+
+
+@router.post("/references/harvest-all-styles")
+async def harvest_all_styles(
+    background: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    payload: HarvestAllStylesRequest | None = None,
+):
+    """Mulai job semua style aktif; payload opsional agar klien lama tetap valid."""
+    if payload is None:
+        payload = HarvestAllStylesRequest()
+    job = ReferenceHarvestJob(type="all_styles", status="queued")
+    db.add(job)
+    await db.commit()
+    await db.refresh(job)
+    background.add_task(
+        run_reference_job,
+        job.id,
+        "all_styles",
+        {
+            "max_per_style": payload.max_per_style,
+            "auto_approve": payload.auto_approve,
+        },
+    )
+    return {"job_id": job.id, "status": "queued", "type": "all_styles"}
+
+
+@router.post("/references/ingest-urls")
+async def ingest_urls(
+    background: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    payload: IngestUrlsRequest | None = None,
+):
+    """Ingest batch URL gambar; unduh/proses/klasifikasi di background job."""
+    if payload is None:
+        raise HTTPException(422, "Body wajib berisi `urls`")
+    job = ReferenceHarvestJob(type="url_ingest", status="queued")
+    db.add(job)
+    await db.commit()
+    await db.refresh(job)
+    background.add_task(
+        run_reference_job,
+        job.id,
+        "url_ingest",
+        payload.model_dump(),
+    )
+    return {"job_id": job.id, "status": "queued", "type": "url_ingest"}
+
+
+@router.post("/references/{ref_id}/reclassify", response_model=Reference)
+async def reclassify_reference(ref_id: str, db: AsyncSession = Depends(get_db)):
+    """Jalankan classifier Vision nyata dan perbarui metadata referensi.
+
+    Tidak lagi hardcode `approved`: status ditentukan hasil validasi booth dan
+    quality_score. Mengembalikan record ter-update (200), atau 422 bila gateway
+    Vision/gambar tidak tersedia.
+    """
+    ref = await db.scalar(select(CuratedReference).where(CuratedReference.id == ref_id))
+    if not ref:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    result = await classify_reference(ref_id, db)
+    if result is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Klasifikasi tidak dapat diselesaikan (gambar atau gateway Vision tidak tersedia)",
+        )
+
+    await db.refresh(ref)
+    return _to_reference(ref)
+
+
+@router.get("/references/harvest-jobs")
+async def get_harvest_jobs(db: AsyncSession = Depends(get_db)):
+    result = await db.scalars(
+        select(ReferenceHarvestJob).order_by(ReferenceHarvestJob.created_at.desc())
+    )
+    return [_job_to_dict(job) for job in result.all()]
+
+
+@router.get("/references/harvest-jobs/{job_id}")
+async def get_harvest_job(job_id: str, db: AsyncSession = Depends(get_db)):
+    job = await db.scalar(
+        select(ReferenceHarvestJob).where(ReferenceHarvestJob.id == job_id)
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="Not found")
+    return _job_to_dict(job)

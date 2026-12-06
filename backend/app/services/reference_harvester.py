@@ -1,0 +1,329 @@
+"""Pengambilan referensi visual ke tabel kanonik `curated_references`.
+
+Satu-satunya tempat penulisan referensi adalah `CuratedReference`. Tidak ada
+lagi tulisan ke `reference_images` (tabel legacy), sehingga hasil harvest langsung
+terbaca oleh GET /api/references dan ikut menghitung approved_count di taxonomy.
+
+Fungsi dibagi menjadi:
+  * `harvest_by_keyword`  -> DuckDuckGo + unduh + proses + klasifikasi.
+  * `ingest_url`          -> unduh URL tunggal + proses + klasifikasi.
+  * `store_uploaded_image`-> upload multipart (bukan jalur HTTP) + proses/klasifikasi.
+
+Semua jalur memakai sesi DB fresh per kandidat, sehingga aman dipanggil dari
+background task setelah request utama sudah melepaskan sesi miliknya.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+from urllib.parse import urlparse
+
+import httpx
+
+try:  # `ddgs` adalah paket penerus; dukungan `duckduckgo_search` lama tetap diakses.
+    from ddgs import DDGS  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - bergantung lingkungan
+    try:
+        from duckduckgo_search import DDGS  # type: ignore[no-redef]
+    except ImportError:
+        DDGS = None  # type: ignore[assignment]
+
+from sqlalchemy import or_, select
+
+from app.db.models import CuratedReference, ReferenceCategory
+from app.db.session import AsyncSessionLocal
+from app.services.reference_media import process_reference_image
+from app.services.url_utils import is_safe_url
+
+logger = logging.getLogger("booth.reference_harvester")
+
+# Kategori netral bila taxonomy style masih kosong (mis. DB test minimal).
+_FALLBACK_CATEGORY = "minimalist_scandi"
+
+CandidateResult = dict[str, Any]
+CandidateCallback = Callable[[CandidateResult], Awaitable[None]]
+
+
+MIN_UPLOAD_QUALITY = 6.0
+
+
+async def _default_category_slug(db) -> str:
+    """Pilih kategori style aktif pertama, atau kategori aktif umum."""
+    row = await db.scalar(
+        select(ReferenceCategory.slug)
+        .where(
+            ReferenceCategory.dimension == "style",
+            ReferenceCategory.is_active.is_(True),
+        )
+        .order_by(ReferenceCategory.sort_order)
+        .limit(1)
+    )
+    if row:
+        return row
+    row = await db.scalar(
+        select(ReferenceCategory.slug)
+        .where(ReferenceCategory.is_active.is_(True))
+        .order_by(ReferenceCategory.sort_order)
+        .limit(1)
+    )
+    return row or _FALLBACK_CATEGORY
+
+
+async def _resolve_harvest_category(db, style_hint: str | None) -> str:
+    """Gunakan style_hint bila valid sebagai style aktif; fallback default."""
+    if style_hint:
+        row = await db.scalar(
+            select(ReferenceCategory.slug)
+            .where(
+                ReferenceCategory.slug == style_hint,
+                ReferenceCategory.dimension == "style",
+                ReferenceCategory.is_active.is_(True),
+            )
+            .limit(1)
+        )
+        if row:
+            return row
+    return await _default_category_slug(db)
+
+
+def _search_images(keyword: str, count: int) -> list[dict[str, Any]]:
+    """Wrapper kompatibel API `ddgs` baru (query) dan lama (keywords)."""
+    if DDGS is None:
+        raise RuntimeError("paket ddgs/duckduckgo_search belum terpasang; tidak bisa harvest")
+    with DDGS() as ddgs:
+        try:
+            return list(ddgs.images(query=keyword, max_results=count))
+        except TypeError:  # API lama
+            return list(ddgs.images(keywords=keyword, max_results=count))
+
+
+def _safe_filename(source_url: str) -> str:
+    """Nama file aman untuk proses gambar; ekstensi dari URL bila tersedia."""
+    path = Path(urlparse(source_url).path)
+    stem = Path(path.name).stem or "reference"
+    suffix = Path(path.name).suffix or ".jpg"
+    stem = "".join(ch for ch in stem if ch.isalnum() or ch in "-_")[:80] or "reference"
+    return f"{stem}{suffix}"
+
+
+async def _store_reference(
+    *,
+    data: bytes,
+    filename: str,
+    source_url: str | None = None,
+    caption: str | None = None,
+    auto_approve: bool = True,
+    auto_classify: bool = True,
+    style_hint: str | None = None,
+    apply_quality_threshold: bool = False,
+    on_candidate: CandidateCallback | None = None,
+) -> CandidateResult:
+    """Validasi/optimasi gambar, cek duplikat, insert, lalu klasifikasi.
+
+    Mengembalikan dict:
+      {"kind": "created"|"duplicate", "id": ..., "status": ...}
+    atau melempar exception validasi gambar (pemanggil memetakan ke "failed").
+    """
+    meta = process_reference_image(data, filename)
+    image_url = meta["local_image_url"]
+    thumbnail_url = meta.get("thumbnail_url") or image_url
+    resolution = (
+        f'{meta.get("width")}x{meta.get("height")}'
+        if meta.get("width") and meta.get("height")
+        else None
+    )
+    domain = urlparse(source_url).netloc if source_url else None
+
+    async with AsyncSessionLocal() as db:
+        conditions = [CuratedReference.phash == meta.get("phash")]
+        if source_url:
+            conditions.append(CuratedReference.source_url == source_url)
+        existing = await db.scalar(select(CuratedReference).where(or_(*conditions)))
+        if existing is not None:
+            result: CandidateResult = {
+                "kind": "duplicate",
+                "id": existing.id,
+                "status": existing.status,
+            }
+        else:
+            category_slug = await _resolve_harvest_category(db, style_hint)
+            ref = CuratedReference(
+                source_url=source_url,
+                image_url=image_url,
+                thumbnail_url=thumbnail_url,
+                category_slug=category_slug,
+                style_tags=json.dumps([category_slug]),
+                color_palette="[]",
+                resolution=resolution,
+                caption_text=caption or source_url or filename,
+                status="approved" if auto_approve else "pending",
+                used_for_training=False,
+                phash=meta.get("phash"),
+                source_domain=domain,
+                primary_style_slug=category_slug,
+                category_slugs=json.dumps([category_slug]),
+                prompt_blueprint=None,
+                lighting_profile=None,
+                quality_score=None,
+            )
+            db.add(ref)
+            await db.commit()
+            await db.refresh(ref)
+
+            if auto_classify:
+                try:
+                    # Import defer: menghindari siklus modul saat startup.
+                    from app.services.reference_classifier import classify_reference
+
+                    await classify_reference(ref.id, db)
+                    # auto_approve=False wajib tetap pending meski vision valid.
+                    if not auto_approve:
+                        ref.status = "pending"
+                    elif (
+                        apply_quality_threshold
+                        and ref.quality_score is not None
+                        and float(ref.quality_score) < MIN_UPLOAD_QUALITY
+                    ):
+                        # Auto-approve tidak boleh meneruskan kualitas di bawah
+                        # ambilan; sisakan untuk review manual.
+                        ref.status = "pending"
+                    await db.commit()
+                    await db.refresh(ref)
+                except Exception:  # noqa: BLE001 - klasifikasi tidak boleh gagal total
+                    logger.exception("classify pasca-simpan gagal untuk %s", ref.id)
+
+            result = {
+                "kind": "created",
+                "id": ref.id,
+                "status": ref.status,
+            }
+
+    if on_candidate is not None:
+        try:
+            await on_candidate(result)
+        except Exception:  # noqa: BLE001 - callback job tidak boleh gagal total
+            logger.exception("gagal memanggil callback kandidat untuk %s", result.get("id"))
+    return result
+
+
+async def harvest_by_keyword(
+    keyword: str,
+    count: int = 5,
+    *,
+    auto_approve: bool = True,
+    auto_classify: bool = False,
+    style_hint: str | None = None,
+    on_candidate: CandidateCallback | None = None,
+) -> list[str]:
+    """Unduh, olah, dan simpan referensi ke `curated_references`.
+
+    auto_approve=True (default) membuat hasil harvest langsung muncul di galeri
+    publik dan menaikkan approved_count. Set False bila admin ingin mereview
+    dulu (status pending). auto_classify=True memanggil classifier Vision untuk
+    mengisi taxonomy/lights/quality setelah insert.
+
+    `on_candidate` dipanggil tepat sekali per hasil (created/duplicate/failed)
+    agar pemanggil (job runner) bisa menaikkan counter secara inline.
+    """
+    results: list[str] = []
+    try:
+        rows = _search_images(keyword, count)
+    except Exception as exc:  # noqa: BLE001 - keyword satu gagal tidak membatalkan job
+        logger.warning("gagal pencarian DuckDuckGo untuk %r: %s", keyword, exc)
+        if on_candidate is not None:
+            await on_candidate(
+                {"kind": "failed", "error": f"pencarian gagal: {exc}"[:500]}
+            )
+        return results
+
+    for row in rows:
+        img_url = row.get("image") or row.get("thumbnail") or row.get("url")
+        if not img_url:
+            if on_candidate is not None:
+                await on_candidate({"kind": "failed", "error": "hasil tanpa URL gambar"})
+            continue
+        try:
+            async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+                resp = await client.get(img_url)
+                resp.raise_for_status()
+                data = resp.content
+            result = await _store_reference(
+                data=data,
+                filename=_safe_filename(img_url),
+                source_url=img_url,
+                caption=keyword,
+                auto_approve=auto_approve,
+                auto_classify=auto_classify,
+                style_hint=style_hint,
+                on_candidate=on_candidate,
+            )
+            if result["kind"] == "created":
+                results.append(str(result["id"]))
+        except Exception as exc:  # noqa: BLE001 - lanjut ke result berikutnya
+            logger.warning("gagal harvest %s: %s", img_url, exc)
+            if on_candidate is not None:
+                await on_candidate({"kind": "failed", "error": str(exc)[:500]})
+
+    return results
+
+
+async def ingest_url(
+    url: str,
+    *,
+    auto_approve: bool = True,
+    auto_classify: bool = True,
+    on_candidate: CandidateCallback | None = None,
+) -> CandidateResult:
+    """Unduh satu URL gambar, proses (WebP + thumb + dHash), klasifikasi, simpan."""
+    try:
+        if not await is_safe_url(url):
+            raise ValueError("URL tidak aman (private/local/protocol tidak didukung)")
+        async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            data = resp.content
+        if not data:
+            raise ValueError("respons kosong")
+        return await _store_reference(
+            data=data,
+            filename=_safe_filename(url),
+            source_url=url,
+            caption=url,
+            auto_approve=auto_approve,
+            auto_classify=auto_classify,
+            on_candidate=on_candidate,
+        )
+    except Exception as exc:  # noqa: BLE001 - satu URL gagal tidak membatalkan job
+        logger.warning("gagal ingest URL %s: %s", url, exc)
+        result: CandidateResult = {"kind": "failed", "error": str(exc)[:500]}
+        if on_candidate is not None:
+            try:
+                await on_candidate(result)
+            except Exception:  # noqa: BLE001
+                logger.exception("gagal callback kandidat URL %s", url)
+        return result
+
+
+async def store_uploaded_image(
+    data: bytes,
+    filename: str,
+    *,
+    auto_approve: bool = True,
+    auto_classify: bool = True,
+) -> CandidateResult:
+    """Jalur upload multipart: proses + klasifikasi tanpa jalur HTTP.
+
+    Otomatis memakai ambil kualitas (6/10): auto-approve tidak akan langsung
+    memublikasikan gambar bermutasi/rendah kualitas.
+    """
+    return await _store_reference(
+        data=data,
+        filename=filename,
+        source_url=None,
+        caption=Path(filename).stem,
+        auto_approve=auto_approve,
+        auto_classify=auto_classify,
+        apply_quality_threshold=True,
+    )
