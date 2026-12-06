@@ -30,17 +30,23 @@ except ImportError:  # pragma: no cover - bergantung lingkungan
     except ImportError:
         DDGS = None  # type: ignore[assignment]
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.db.models import CuratedReference, ReferenceCategory
 from app.db.session import AsyncSessionLocal
-from app.services.reference_media import process_reference_image
+from app.services.reference_media import REFERENCES_DIR, process_reference_image
 from app.services.url_utils import is_safe_url
 
 logger = logging.getLogger("booth.reference_harvester")
 
 # Kategori netral bila taxonomy style masih kosong (mis. DB test minimal).
 _FALLBACK_CATEGORY = "minimalist_scandi"
+
+# Bias pencarian tampak depan untuk harvester (DDGS). Ditambahkan otomatis
+# kecuali kata kunci sudah memuat istilah sudut kamera.
+FRONT_VIEW_QUERY_SUFFIX = "front view straight on elevation"
+
+_FRONT_VIEW_TERMS = ("front", "frontal", "straight on", "straight-on", "elevation", "tampak depan")
 
 CandidateResult = dict[str, Any]
 CandidateCallback = Callable[[CandidateResult], Awaitable[None]]
@@ -88,6 +94,22 @@ async def _resolve_harvest_category(db, style_hint: str | None) -> str:
     return await _default_category_slug(db)
 
 
+def enrich_search_query(keyword: str) -> str:
+    """Tambahkan bias tampak depan ke query pencarian bila belum ada.
+
+    Berlaku untuk harvest-all-styles maupun keyword harvester karena keduanya
+    lewat `harvest_by_keyword`. Istilah yang sudah diketik admin tidak
+    diduplikasi.
+    """
+    text = (keyword or "").strip()
+    if not text:
+        return text
+    lowered = text.lower()
+    if any(term in lowered for term in _FRONT_VIEW_TERMS):
+        return text
+    return f"{text} {FRONT_VIEW_QUERY_SUFFIX}"
+
+
 def _search_images(keyword: str, count: int) -> list[dict[str, Any]]:
     """Wrapper kompatibel API `ddgs` baru (query) dan lama (keywords)."""
     if DDGS is None:
@@ -108,6 +130,43 @@ def _safe_filename(source_url: str) -> str:
     return f"{stem}{suffix}"
 
 
+async def _cleanup_rejected_media(meta: dict[str, Any]) -> None:
+    """Hapus WebP full/thumb yang baru disimpan bila tidak dipakai baris lain.
+
+    Dipanggil saat gate tampak depan menolak: file sudah ditulis oleh
+    `process_reference_image` tetapi baris tidak pernah di-insert, jadi file
+    harus dibersihkan agar tidak menjadi orphan. Hash berbasis sha256 bisa
+    berimpak dengan baris lain, sehingga pemakaian bersama dicek dulu.
+    """
+    urls = [url for url in (meta.get("local_image_url"), meta.get("thumbnail_url")) if url]
+    if not urls:
+        return
+    try:
+        async with AsyncSessionLocal() as db:
+            used = await db.scalar(
+                select(func.count(CuratedReference.id)).where(
+                    or_(
+                        CuratedReference.image_url.in_(urls),
+                        CuratedReference.thumbnail_url.in_(urls),
+                    )
+                )
+            )
+            if used:
+                return
+    except Exception:  # noqa: BLE001 - pembersihan tidak boleh menggagalkan penolakan
+        logger.exception("gagal memeriksa pemakaian media penolakan")
+        return
+    root = REFERENCES_DIR.parent.resolve()
+    for url in urls:
+        key = url[len("/media/") :] if url.startswith("/media/") else url.lstrip("/")
+        try:
+            target = (root / key).resolve()
+            if target != root and root in target.parents and target.is_file():
+                target.unlink()
+        except OSError:
+            logger.warning("gagal menghapus media ditolak %s", url)
+
+
 async def _store_reference(
     *,
     data: bytes,
@@ -120,13 +179,23 @@ async def _store_reference(
     apply_quality_threshold: bool = False,
     on_candidate: CandidateCallback | None = None,
 ) -> CandidateResult:
-    """Validasi/optimasi gambar, cek duplikat, insert, lalu klasifikasi.
+    """Validasi/optimasi gambar, gate tampak depan, cek duplikat, insert, klasifikasi.
 
     Mengembalikan dict:
       {"kind": "created"|"duplicate", "id": ..., "status": ...}
-    atau melempar exception validasi gambar (pemanggil memetakan ke "failed").
+    Melempar `NonFrontViewError` bila gate menolak (baris tidak pernah
+    di-insert, file dibersihkan) atau exception validasi gambar.
     """
     meta = process_reference_image(data, filename)
+
+    # Gate tampak depan: satu-satunya pintu verifikasi sudut sebelum insert.
+    from app.services.reference_classifier import NonFrontViewError, check_front_view
+
+    viewpoint = await check_front_view(data)
+    if not viewpoint.get("is_front_view"):
+        await _cleanup_rejected_media(meta)
+        raise NonFrontViewError(viewpoint)
+
     image_url = meta["local_image_url"]
     thumbnail_url = meta.get("thumbnail_url") or image_url
     resolution = (
@@ -224,12 +293,22 @@ async def harvest_by_keyword(
     dulu (status pending). auto_classify=True memanggil classifier Vision untuk
     mengisi taxonomy/lights/quality setelah insert.
 
-    `on_candidate` dipanggil tepat sekali per hasil (created/duplicate/failed)
-    agar pemanggil (job runner) bisa menaikkan counter secara inline.
+    `on_candidate` dipanggil tepat sekali per hasil (created/duplicate/failed/
+    rejected_non_front_view) agar pemanggil (job runner) bisa menaikkan counter
+    secara inline. Berkas yang ditolak gate tidak di-insert dan file
+    pemrosesannya dibersihkan.
     """
+    from app.services.reference_classifier import (
+        NON_FRONT_VIEW_LOG_PREFIX,
+        NonFrontViewError,
+    )
+
+    # Overscan: gate tampak depan menolak sebagian kandidat, jadi ambil
+    # cadangan agar target `count` tetap tercapai bila kandidat valid ada.
+    fetch_count = max(count, min(count * 3, 150))
     results: list[str] = []
     try:
-        rows = _search_images(keyword, count)
+        rows = _search_images(enrich_search_query(keyword), fetch_count)
     except Exception as exc:  # noqa: BLE001 - keyword satu gagal tidak membatalkan job
         logger.warning("gagal pencarian DuckDuckGo untuk %r: %s", keyword, exc)
         if on_candidate is not None:
@@ -238,7 +317,10 @@ async def harvest_by_keyword(
             )
         return results
 
+    created = 0
     for row in rows:
+        if created >= count:
+            break
         img_url = row.get("image") or row.get("thumbnail") or row.get("url")
         if not img_url:
             if on_candidate is not None:
@@ -260,7 +342,17 @@ async def harvest_by_keyword(
                 on_candidate=on_candidate,
             )
             if result["kind"] == "created":
+                created += 1
                 results.append(str(result["id"]))
+        except NonFrontViewError as exc:
+            logger.info("harvest ditolak gate tampak depan untuk %s: %s", img_url, exc)
+            if on_candidate is not None:
+                await on_candidate(
+                    {
+                        "kind": "rejected_non_front_view",
+                        "error": f"{NON_FRONT_VIEW_LOG_PREFIX} {exc}"[:500],
+                    }
+                )
         except Exception as exc:  # noqa: BLE001 - lanjut ke result berikutnya
             logger.warning("gagal harvest %s: %s", img_url, exc)
             if on_candidate is not None:
@@ -276,7 +368,9 @@ async def ingest_url(
     auto_classify: bool = True,
     on_candidate: CandidateCallback | None = None,
 ) -> CandidateResult:
-    """Unduh satu URL gambar, proses (WebP + thumb + dHash), klasifikasi, simpan."""
+    """Unduh satu URL, gate tampak depan, proses (WebP + thumb + dHash), klasifikasi, simpan."""
+    from app.services.reference_classifier import NON_FRONT_VIEW_LOG_PREFIX, NonFrontViewError
+
     try:
         if not await is_safe_url(url):
             raise ValueError("URL tidak aman (private/local/protocol tidak didukung)")
@@ -295,6 +389,18 @@ async def ingest_url(
             auto_classify=auto_classify,
             on_candidate=on_candidate,
         )
+    except NonFrontViewError as exc:
+        logger.info("ingest URL ditolak gate tampak depan %s: %s", url, exc)
+        result: CandidateResult = {
+            "kind": "rejected_non_front_view",
+            "error": f"{NON_FRONT_VIEW_LOG_PREFIX} {exc}"[:500],
+        }
+        if on_candidate is not None:
+            try:
+                await on_candidate(result)
+            except Exception:  # noqa: BLE001
+                logger.exception("gagal callback kandidat URL %s", url)
+        return result
     except Exception as exc:  # noqa: BLE001 - satu URL gagal tidak membatalkan job
         logger.warning("gagal ingest URL %s: %s", url, exc)
         result: CandidateResult = {"kind": "failed", "error": str(exc)[:500]}

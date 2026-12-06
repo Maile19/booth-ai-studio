@@ -31,7 +31,11 @@ from app.schemas.reference import (
 from app.schemas.lora import LoRATrainCreate, LoRA
 from app.schemas.rab import RabConfigUpdate, RabConfig
 from app.services.system_monitor import get_system_metrics
-from app.services.reference_classifier import classify_reference
+from app.services.reference_classifier import (
+    NON_FRONT_VIEW_LOG_PREFIX,
+    NonFrontViewError,
+    classify_reference,
+)
 from app.services.reference_harvester import store_uploaded_image
 from app.services.reference_jobs import run_reference_job
 from app.services.reference_utils import enrich_reference
@@ -141,7 +145,6 @@ async def get_references(
 
 @router.post(
     "/references/upload",
-    response_model=Reference,
     status_code=status.HTTP_201_CREATED,
 )
 async def upload_reference(
@@ -149,11 +152,14 @@ async def upload_reference(
     file: Optional[UploadFile] = File(default=None),
     auto_approve: bool = Form(default=True),
 ):
-    """Upload satu/lebih gambar ke kanonik, proses WebP+thumb+dHash, klasifikasi.
+    """Upload satu/lebih gambar ke kanonik, gate tampak depan, proses, klasifikasi.
 
     Mendukung field `file` tunggal maupun `files` multi-file. `auto_approve`
     dipatuhi ketat: False => pending (meski vision valid), True => keputusan
-    vision/quality. Mengembalikan record hasil (yang pertama valid/duplikat).
+    vision/quality. Sukses parsial didukung: file tampak depan diterima,
+    file miring ditolak dengan alasan per-file. Respons mencakup record pertama
+    yang berhasil (field referensi di level atas, kompatibel klien lama) plus
+    `upload_results` per file.
     """
     uploads: list[UploadFile] = []
     if file is not None:
@@ -164,32 +170,63 @@ async def upload_reference(
 
     first_error: Exception | None = None
     primary: dict[str, Any] | None = None
+    upload_results: list[dict[str, Any]] = []
     for upload in uploads:
+        filename = upload.filename or "reference.png"
         content = await upload.read()
         if not content:
+            upload_results.append(
+                {"filename": filename, "status": "failed", "reason": "file kosong"}
+            )
             continue
         try:
             result = await store_uploaded_image(
                 content,
-                upload.filename or "reference.png",
+                filename,
                 auto_approve=auto_approve,
                 auto_classify=True,
             )
-        except Exception as exc:  # noqa: BLE001 - validasi gambar aman untuk user
+        except NonFrontViewError as exc:
+            upload_results.append(
+                {"filename": filename, "status": "rejected_non_front_view", "reason": str(exc)}
+            )
             if first_error is None:
                 first_error = exc
             continue
+        except Exception as exc:  # noqa: BLE001 - validasi gambar aman untuk user
+            upload_results.append(
+                {"filename": filename, "status": "failed", "reason": str(exc)[:500]}
+            )
+            if first_error is None:
+                first_error = exc
+            continue
+        upload_results.append(
+            {
+                "filename": filename,
+                "status": "created" if result.get("kind") == "created" else "duplicate",
+                "id": result.get("id"),
+            }
+        )
         if primary is None:
             primary = result
 
     if primary is None:
-        raise HTTPException(400, f"Gambar tidak valid: {first_error or 'tidak ada file'}")
+        reason_lines = "; ".join(
+            f"{item['filename']}: {item.get('reason') or item['status']}"
+            for item in upload_results
+        )
+        detail = f"Gambar tidak valid: {reason_lines}" if reason_lines else (
+            f"Gambar tidak valid: {first_error or 'tidak ada file'}"
+        )
+        raise HTTPException(422, detail=detail)
 
     async with AsyncSessionLocal() as db:
         ref = await db.get(CuratedReference, primary["id"])
         if ref is None:
             raise HTTPException(500, "Referensi hasil upload tidak ditemukan")
-        return _to_reference(ref)
+        body = _to_reference(ref).model_dump(mode="json")
+        body["upload_results"] = upload_results
+        return body
 
 
 @router.patch("/references/{ref_id}", response_model=Reference)
@@ -392,6 +429,7 @@ async def activate_lora_job(job_id: str, db: AsyncSession = Depends(get_db)):
 
 
 def _job_to_dict(job: ReferenceHarvestJob) -> dict[str, Any]:
+    error_log = job.error_log or ""
     return {
         "id": job.id,
         "type": job.type,
@@ -400,6 +438,8 @@ def _job_to_dict(job: ReferenceHarvestJob) -> dict[str, Any]:
         "approved_count": job.approved_count,
         "pending_count": job.pending_count,
         "rejected_count": job.rejected_count,
+        # Penolakan gate tampak depan tercatat sebagai marker di error_log.
+        "rejected_non_front_view": error_log.count(NON_FRONT_VIEW_LOG_PREFIX),
         "duplicate_count": job.duplicate_count,
         "failed_count": job.failed_count,
         "error_log": job.error_log,

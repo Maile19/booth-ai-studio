@@ -82,11 +82,19 @@ type HarvestJob = {
   approved_count: number;
   pending_count: number;
   rejected_count?: number;
+  rejected_non_front_view?: number;
   duplicate_count?: number;
   failed_count?: number;
   created_at?: string | null;
   updated_at?: string | null;
   error_log?: string | null;
+};
+
+type UploadResultItem = {
+  filename: string;
+  status: "created" | "duplicate" | "rejected_non_front_view" | "failed";
+  reason?: string;
+  id?: string;
 };
 
 type ToastKind = "success" | "error" | "info";
@@ -304,6 +312,18 @@ function resolveCategory(
     }
   }
   return { slug, name_id: slug, dimension: "unassigned" };
+}
+
+/** Badge kebijakan wajib tampak depan; dipasang di semua jalur ingesti. */
+function FrontViewBadge() {
+  return (
+    <span
+      className="notranslate inline-flex items-center gap-1 rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2 py-0.5 text-[9px] font-bold text-emerald-100"
+      translate="no"
+    >
+      <span>Wajib Tampak Depan</span>
+    </span>
+  );
 }
 
 function referenceCategories(
@@ -772,10 +792,12 @@ function useReferenceConsole() {
       files: File[],
       autoApprove: boolean,
       onProgress: (progress: UploadProgress) => void,
+      onResults?: (items: UploadResultItem[]) => void,
     ): Promise<void> => {
       const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
       let succeeded = 0;
       const failures: string[] = [];
+      const results: UploadResultItem[] = [];
 
       for (const file of files) {
         try {
@@ -800,6 +822,15 @@ function useReferenceConsole() {
             };
             xhr.onload = () => {
               if (xhr.status >= 200 && xhr.status < 300) {
+                try {
+                  const body = JSON.parse(xhr.responseText) as { upload_results?: unknown };
+                  const items: UploadResultItem[] = Array.isArray(body?.upload_results)
+                    ? (body.upload_results as UploadResultItem[])
+                    : [{ filename: file.name, status: "created" }];
+                  results.push(...items.filter((item) => item.filename === file.name));
+                } catch {
+                  results.push({ filename: file.name, status: "created" });
+                }
                 resolve();
               } else {
                 reject(new Error(parseUploadError(xhr.status, xhr.responseText)));
@@ -816,6 +847,7 @@ function useReferenceConsole() {
         }
       }
 
+      onResults?.(results);
       if (succeeded > 0) {
         await loadReferences();
       }
@@ -904,6 +936,7 @@ type HarvestControlDeckProps = {
     files: File[],
     options: { autoApprove: boolean },
     onProgress: (progress: UploadProgress) => void,
+    onResults?: (items: UploadResultItem[]) => void,
   ) => Promise<void>;
 };
 
@@ -929,6 +962,7 @@ function HarvestControlDeck({
   const [files, setFiles] = useState<File[]>([]);
   const [autoApproveUpload, setAutoApproveUpload] = useState(true);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress[]>([]);
+  const [uploadResults, setUploadResults] = useState<UploadResultItem[]>([]);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   const styleOptions = taxonomy.style ?? [];
@@ -1009,6 +1043,7 @@ function HarvestControlDeck({
     }
 
     setUploadError(null);
+    setUploadResults([]);
     setUploadProgress(
       files.map((file) => ({
         fileName: file.name,
@@ -1019,11 +1054,16 @@ function HarvestControlDeck({
     );
 
     await run("upload", async () => {
-      await onUploadFiles(files, { autoApprove: autoApproveUpload }, (progress) => {
-        setUploadProgress((prev) =>
-          prev.map((item) => (item.fileName === progress.fileName ? progress : item)),
-        );
-      });
+      await onUploadFiles(
+        files,
+        { autoApprove: autoApproveUpload },
+        (progress) => {
+          setUploadProgress((prev) =>
+            prev.map((item) => (item.fileName === progress.fileName ? progress : item)),
+          );
+        },
+        (items) => setUploadResults(items),
+      );
     });
   };
 
@@ -1041,6 +1081,10 @@ function HarvestControlDeck({
             <h3 className="text-sm font-bold text-[#F8FAFC]">Panen Semua Style (1-Klik)</h3>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
               Menarik referensi dari seluruh style taxonomy sekaligus dan mengusulkan kategori otomatis.
+            </p>
+            <span className="mt-1 inline-block"><FrontViewBadge /></span>
+            <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+              <span>Hanya tampak depan lurus yang diterima; kandidat miring ditolak otomatis.</span>
             </p>
           </div>
         </div>
@@ -1088,6 +1132,7 @@ function HarvestControlDeck({
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
               Pisahkan koma atau baris baru. Tiap kata kunci diharpkan per style.
             </p>
+            <span className="mt-1 inline-block"><FrontViewBadge /></span>
           </div>
         </div>
 
@@ -1169,6 +1214,10 @@ function HarvestControlDeck({
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
               Tempel banyak URL gambar, satu per baris. Duplikat akan ditolak otomatis.
             </p>
+            <span className="mt-1 inline-block"><FrontViewBadge /></span>
+            <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+              <span>URL bukan tampak depan lurus ditolak; alasan terlihat di Job Monitor.</span>
+            </p>
           </div>
         </div>
 
@@ -1214,6 +1263,10 @@ function HarvestControlDeck({
             <h3 className="text-sm font-bold text-[#F8FAFC]">Direct Multi-File Upload</h3>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
               Pilih beberapa gambar sekaligus. Proses per file dengan indikator progress.
+            </p>
+            <span className="mt-1 inline-block"><FrontViewBadge /></span>
+            <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+              <span>File tampak depan lurus diterima; file miring ditolak dengan alasan.</span>
             </p>
           </div>
         </div>
@@ -1292,7 +1345,44 @@ function HarvestControlDeck({
           </ul>
         )}
 
-        {uploadError && <p className="mt-2 text-[11px] text-rose-300">{uploadError}</p>}
+        {uploadResults.length > 0 && (
+          <ul className="mt-3 space-y-1 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2">
+            {uploadResults.map((item, index) => (
+              <li key={`${item.filename}-${index}`} className="text-[10px] leading-relaxed">
+                <span
+                  className={`font-bold ${
+                    item.status === "created" || item.status === "duplicate"
+                      ? "text-emerald-200"
+                      : "text-rose-200"
+                  }`}
+                >
+                  <span>{item.filename}</span>
+                  <span> — </span>
+                  <span>
+                    {item.status === "created"
+                      ? "Diterima"
+                      : item.status === "duplicate"
+                        ? "Duplikat"
+                        : item.status === "rejected_non_front_view"
+                          ? "Ditolak (bukan tampak depan)"
+                          : "Gagal"}
+                  </span>
+                </span>
+                {item.reason && (
+                  <span className="block text-slate-500">
+                    <span>{item.reason}</span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {uploadError && (
+          <p className="mt-2 text-[11px] text-rose-300">
+            <span>{uploadError}</span>
+          </p>
+        )}
 
         <button
           type="button"
@@ -1414,6 +1504,7 @@ function JobCard({ job }: { job: HarvestJob }) {
     ["approved", "appr", job.approved_count ?? 0],
     ["pending", "pend", job.pending_count ?? 0],
     ["rejected", "rej", job.rejected_count ?? 0],
+    ["non-front-view", "non-front", job.rejected_non_front_view ?? 0],
     ["duplicate", "dup", job.duplicate_count ?? 0],
     ["failed", "fail", job.failed_count ?? 0],
   ];
@@ -2319,10 +2410,11 @@ function ReferenceHarvesterPanelView() {
       files: File[],
       options: { autoApprove: boolean },
       onProgress: (progress: UploadProgress) => void,
+      onResults?: (items: UploadResultItem[]) => void,
     ) => {
       setBusyMode("upload");
       try {
-        await uploadFiles(files, options.autoApprove, onProgress);
+        await uploadFiles(files, options.autoApprove, onProgress, onResults);
         consoleState.pushToast("success", "Upload selesai", `${files.length} file diproses.`);
       } catch (err) {
         consoleState.pushToast("error", "Upload sebagian gagal", errorMessage(err));

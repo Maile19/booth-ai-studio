@@ -1,3 +1,11 @@
+"""Generator offline 60 referensi SVG (script manual, bukan endpoint API).
+
+CATATAN KEBIJAKAN TAMPAK DEPAN: script ini menulis langsung ke
+`curated_references` dan mem-bypass gate tampak depan API. Isinya hanya
+ilustrasi SVG prosedural sintetik (komposisi elevasi frontal), bukan foto
+hasil unduhan. Jangan gunakan untuk impor foto nyata; impor foto wajib lewat
+API harvester/upload yang tergate `check_front_view`.
+"""
 import os
 import json
 import sqlite3

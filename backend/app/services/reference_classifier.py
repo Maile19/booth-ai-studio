@@ -1,9 +1,14 @@
-"""Klasifikasi referensi ke taxonomy multi-dimensi.
+"""Klasifikasi referensi ke taxonomy multi-dimensi + gate tampak depan.
 
 Bekerja eksklusif pada `CuratedReference` (tabel kanonik). Gateway Vision dikelola
 satunya di `services/vision_gateway.py`, jadi respons 9Router berupa SSE, 400
 (response_format tidak didukung), timeout, atau error jaringan semuanya turun ke
 "tidak diproses" tanpa mengganti status referensi dan tanpa crash.
+
+Gate tampak depan (`check_front_view`) adalah satu-satunya pintu validasi sudut
+kamera sebelum gambar masuk katalog: hanya `front_straight` yang lolos. Gagal
+Vision bersifat fail-closed (menolak) agar gambar miring tidak pernah bocor ke
+katalog saat gateway mati; unit test dapat mem-mock fungsi ini.
 """
 from __future__ import annotations
 
@@ -12,7 +17,7 @@ import io
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -238,3 +243,193 @@ async def classify_reference(ref_id: str, db) -> dict[str, Any] | None:
     except Exception:  # noqa: BLE001 - classifier tidak boleh gagal total
         logger.exception("klasifikasi referensi %s gagal", ref_id)
         return None
+
+
+# --------------------------------------------------------------------------- #
+# Gate tampak depan (front-view only) — satu-satunya pintu validasi sudut    #
+# --------------------------------------------------------------------------- #
+
+CameraAngle = Literal[
+    "front_straight",
+    "side_view",
+    "angled_corner",
+    "top_down_isometric",
+    "closeup",
+    "unknown",
+]
+
+FRONT_VIEW_ANGLE: CameraAngle = "front_straight"
+
+# Marker penolakan di error_log agar job runner & frontend bisa menghitungnya.
+NON_FRONT_VIEW_LOG_PREFIX = "[non_front_view]"
+
+_CAMERA_ANGLES: tuple[str, ...] = (
+    "front_straight",
+    "side_view",
+    "angled_corner",
+    "top_down_isometric",
+    "closeup",
+    "unknown",
+)
+
+_ANGLE_ID_LABELS: dict[str, str] = {
+    "front_straight": "tampak depan lurus (front straight)",
+    "side_view": "tampak samping (side view)",
+    "angled_corner": "tampak sudut/miring (angled/corner/three-quarter)",
+    "top_down_isometric": "tampak atas/isometrik (top-down/isometric)",
+    "closeup": "close-up parsial (tidak menunjukkan elevasi depan)",
+    "unknown": "sudut tidak dapat diverifikasi",
+}
+
+# Alias longgar yang mungkin dihasilkan model; semuanya dinormalisasi ke enum.
+_ANGLE_ALIASES: dict[str, str] = {
+    "front": "front_straight",
+    "front straight": "front_straight",
+    "front_straight": "front_straight",
+    "frontal": "front_straight",
+    "elevation": "front_straight",
+    "front elevation": "front_straight",
+    "straight": "front_straight",
+    "side": "side_view",
+    "side view": "side_view",
+    "side_view": "side_view",
+    "angled": "angled_corner",
+    "corner": "angled_corner",
+    "three quarter": "angled_corner",
+    "three_quarter": "angled_corner",
+    "three-quarter": "angled_corner",
+    "angled_corner": "angled_corner",
+    "perspective": "angled_corner",
+    "top down": "top_down_isometric",
+    "top-down": "top_down_isometric",
+    "topdown": "top_down_isometric",
+    "bird eye": "top_down_isometric",
+    "bird's-eye": "top_down_isometric",
+    "isometric": "top_down_isometric",
+    "top_down_isometric": "top_down_isometric",
+    "close up": "closeup",
+    "close-up": "closeup",
+    "closeup": "closeup",
+    "unknown": "unknown",
+}
+
+
+class NonFrontViewError(ValueError):
+    """Gambar ditolak karena bukan tampak depan; `viewpoint` membawa metadata."""
+
+    def __init__(self, viewpoint: dict[str, Any]):
+        self.viewpoint = viewpoint
+        super().__init__(str(viewpoint.get("rejection_reason") or "Bukan tampak depan"))
+
+
+def _normalize_angle(raw: Any) -> CameraAngle:
+    if isinstance(raw, str):
+        key = raw.strip().lower().replace("-", "_").replace(" ", "_")
+        normalized = _ANGLE_ALIASES.get(key)
+        if normalized in _CAMERA_ANGLES:
+            return normalized  # type: ignore[return-value]
+        # Model kadang menempelkan alias di dalam kalimat bebas.
+        for alias, angle in _ANGLE_ALIASES.items():
+            if alias.replace("_", " ") in key.replace("_", " "):
+                return angle  # type: ignore[return-value]
+    return "unknown"
+
+
+def _clamp_confidence(raw: Any) -> float:
+    try:
+        return round(max(0.0, min(1.0, float(raw))), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _rejection_reason(camera_angle: CameraAngle, confidence: float) -> str | None:
+    if camera_angle == FRONT_VIEW_ANGLE:
+        return None
+    return (
+        "Ditolak: gambar bukan tampak depan "
+        f"(terdeteksi: {_ANGLE_ID_LABELS.get(camera_angle, camera_angle)}, "
+        f"confidence {confidence:.2f}). "
+        "Hanya tampak depan lurus (front straight) yang diterima."
+    )
+
+
+def _build_viewpoint_prompt() -> str:
+    return (
+        "Analisis foto booth ini dan tentukan sudut kamera (camera angle).\n"
+        "Kembalikan SELURUH jawaban sebagai satu objek JSON:\n"
+        "{\n"
+        '  "camera_angle": "front_straight | side_view | angled_corner | top_down_isometric | closeup | unknown",\n'
+        '  "is_front_view": true,\n'
+        '  "viewpoint_confidence": 0.9,\n'
+        '  "rejection_reason": null\n'
+        "}\n"
+        "Definisi: front_straight = booth menghadap kamera lurus ke depan "
+        "(frontal elevation, simetri kiri-kanan, tanpa perspektif sudut). "
+        "side_view = tampak samping. angled_corner = tampak sudut/miring/three-quarter "
+        "dengan perspektif. top_down_isometric = tampak atas/isometrik/bird's-eye. "
+        "closeup = close-up parsial yang tidak menunjukkan elevasi depan penuh. "
+        "unknown = tidak dapat ditentukan. "
+        "is_front_view hanya true bila camera_angle == front_straight. "
+        "viewpoint_confidence adalah angka 0.0-1.0 untuk keyakinan sudut tersebut."
+    )
+
+
+async def check_front_view(image_bytes: bytes | None) -> dict[str, Any]:
+    """Periksa sudut kamera gambar; hanya `front_straight` yang lolos.
+
+    Fail-closed: gateway tidak terkonfigurasi / timeout / respons tidak
+    terparse menghasilkan `camera_angle=unknown` (ditolak) dengan alasan yang
+    dapat diulang, bukan melolos diam-diam. Unit test mem-mock fungsi ini.
+    """
+    unavailable = {
+        "camera_angle": "unknown",
+        "is_front_view": False,
+        "viewpoint_confidence": 0.0,
+        "rejection_reason": (
+            "Ditolak: verifikasi tampak depan tidak tersedia "
+            "(gateway Vision gagal). Silakan coba lagi."
+        ),
+    }
+    if not image_bytes:
+        return unavailable
+
+    config = resolve_vision_config()
+    if config is None:
+        logger.warning("vision gateway tidak dikonfigurasi; gate tampak depan menolak (fail-closed)")
+        return unavailable
+    api_url, api_key, model, timeout = config
+
+    content: list[dict[str, Any]] = [
+        {"type": "text", "text": _build_viewpoint_prompt()},
+        {"type": "image_url", "image_url": {"url": _data_uri(image_bytes)}},
+    ]
+    try:
+        raw = await post_chat_completion(
+            api_url=api_url,
+            api_key=api_key,
+            model=model,
+            messages=[{"role": "user", "content": content}],
+            max_tokens=400,
+            timeout=timeout,
+        )
+    except Exception:  # noqa: BLE001 - kegagalan jaringan = tolak fail-closed
+        logger.exception("gate tampak depan gagal memanggil gateway Vision")
+        return unavailable
+    data = _extract_json(raw)
+    if data is None:
+        logger.warning("gate tampak depan: respons gateway tidak valid JSON — menolak (fail-closed)")
+        return unavailable
+
+    camera_angle = _normalize_angle(data.get("camera_angle"))
+    confidence = _clamp_confidence(data.get("viewpoint_confidence"))
+    is_front = camera_angle == FRONT_VIEW_ANGLE
+    if not is_front:
+        model_reason = data.get("rejection_reason")
+        if isinstance(model_reason, str) and model_reason.strip():
+            logger.info("gate tampak depan menolak (%s, %.2f): %s", camera_angle, confidence, model_reason[:200])
+    return {
+        "camera_angle": camera_angle,
+        "is_front_view": is_front,
+        "viewpoint_confidence": confidence,
+        "rejection_reason": _rejection_reason(camera_angle, confidence),
+    }

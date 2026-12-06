@@ -313,6 +313,18 @@ def test_harvest_all_styles_uses_active_styles_and_max_per_style(
 def test_ingest_urls_stores_rows_with_auto_approve_false(
     client, admin_headers, monkeypatch
 ):
+    async def _allow_front_view(image_bytes: bytes | None) -> dict:
+        return {
+            "camera_angle": "front_straight",
+            "is_front_view": True,
+            "viewpoint_confidence": 0.95,
+            "rejection_reason": None,
+        }
+
+    monkeypatch.setattr(
+        "app.services.reference_classifier.check_front_view", _allow_front_view
+    )
+
     async def fake_ingest(
         url,
         *,
@@ -347,6 +359,18 @@ def test_ingest_urls_stores_rows_with_auto_approve_false(
 def test_upload_honors_auto_approve_and_quality_threshold(
     client, admin_headers, monkeypatch
 ):
+    async def _allow_front_view(image_bytes: bytes | None) -> dict:
+        return {
+            "camera_angle": "front_straight",
+            "is_front_view": True,
+            "viewpoint_confidence": 0.95,
+            "rejection_reason": None,
+        }
+
+    monkeypatch.setattr(
+        "app.services.reference_classifier.check_front_view", _allow_front_view
+    )
+
     quality = {"value": 9.0}
 
     async def fake_classify(ref_id, db):

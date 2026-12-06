@@ -367,6 +367,15 @@ def test_harvester_writes_exclusively_to_curated_reference(monkeypatch):
         def images(self, keywords, max_results=5):
             return [{"image": source}]
 
+    async def _allow_front_view(image_bytes: bytes | None) -> dict:
+        return {
+            "camera_angle": "front_straight",
+            "is_front_view": True,
+            "viewpoint_confidence": 0.95,
+            "rejection_reason": None,
+        }
+
+    monkeypatch.setattr(classifier, "check_front_view", _allow_front_view)
     monkeypatch.setattr(harvester, "DDGS", _DDGS)
     monkeypatch.setattr(harvester.httpx, "AsyncClient", _Client)
     monkeypatch.setattr(

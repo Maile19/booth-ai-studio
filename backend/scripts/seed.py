@@ -1,6 +1,12 @@
 """Seed data awal (idempotent): 1 admin, 1 demo user, harga dasar RAB, placeholder referensi.
 
 Jalankan dari folder backend/:  uv run python scripts/seed.py
+
+CATATAN KEBIJAKAN TAMPAK DEPAN: script offline ini menulis langsung ke
+`curated_references` dan mem-bypass gate tampak depan API. Placeholder di sini
+bukan gambar katalog (URL placehold.co) dan harus hanya berisi aset sintetik
+yang ditinjau manual sebagai tampak depan. Jangan pakai script ini untuk
+mengimpor foto nyata.
 """
 from __future__ import annotations
 
