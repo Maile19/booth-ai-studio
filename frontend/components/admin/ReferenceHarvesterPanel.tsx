@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Component,
   useCallback,
   useEffect,
   useMemo,
@@ -11,10 +12,12 @@ import {
 } from "react";
 
 import {
+  ApiError,
   apiDelete,
   apiGet,
   apiPostJson,
   apiSend,
+  requireLogin,
 } from "@/lib/api";
 import { LIGHTING_PRESETS } from "@/lib/canvas";
 
@@ -490,6 +493,7 @@ function Modal({
   children,
   footer,
   width = "max-w-3xl",
+  disableTranslate = false,
 }: {
   title: string;
   subtitle?: string;
@@ -497,6 +501,12 @@ function Modal({
   children: ReactNode;
   footer?: ReactNode;
   width?: string;
+  /**
+   * Opt-out terjemahan otomatis browser untuk dialog yang di-unmount secara
+   * dinamis (insiden: Chrome Auto-Translate membungkus text node dalam <font>
+   * sehingga React melempar NotFoundError saat dialog ditutup).
+   */
+  disableTranslate?: boolean;
 }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -507,7 +517,10 @@ function Modal({
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#05050A]/85 p-3 backdrop-blur-xl sm:p-6">
+    <div
+      className={`fixed inset-0 z-[80] flex items-center justify-center bg-[#05050A]/85 p-3 backdrop-blur-xl sm:p-6${disableTranslate ? " notranslate" : ""}`}
+      translate={disableTranslate ? "no" : undefined}
+    >
       <div
         role="dialog"
         aria-modal="true"
@@ -540,7 +553,11 @@ function Modal({
 
 function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
   return (
-    <div className="fixed bottom-4 right-4 z-[100] flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
+    <div
+      className="notranslate fixed bottom-4 right-4 z-[100] flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2"
+      aria-live="polite"
+      translate="no"
+    >
       {toasts.map((toast) => {
         const styles =
           toast.kind === "success"
@@ -617,9 +634,15 @@ function useReferenceConsole() {
       let rows: RawReference[];
       let source: "admin" | "public" = "admin";
       try {
-        const admin = await apiGet<RawReference[] | null>("/admin/references");
+        const admin = await apiGet<RawReference[] | null>("/admin/references", { silent401: true });
         rows = Array.isArray(admin) ? admin : [];
-      } catch {
+      } catch (err) {
+        // Sesi kedaluwarsa: arahkan ke login, jangan tampilkan katalog publik
+        // sekilas sebelum navigasi pergi.
+        if (err instanceof ApiError && err.status === 401) {
+          requireLogin(err);
+          throw err;
+        }
         // Fallback: katalog publik hanya berisi approved, tapi membawa
         // category_slugs / lighting / blueprint yang hilang di skema admin legacy.
         const feed = await apiGet<RefFeed>("/references?limit=100");
@@ -667,6 +690,7 @@ function useReferenceConsole() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- pemuatan data awal saat mount
     void loadReferences();
     void loadJobs();
     void loadTaxonomy();
@@ -715,13 +739,15 @@ function useReferenceConsole() {
   );
 
   const deleteReference = useCallback(
-    async (ref: AdminReference) => {
+    /** Mengembalikan pesan error bila gagal (ditampilkan inline di dialog), null bila sukses. */
+    async (ref: AdminReference): Promise<string | null> => {
       try {
         await apiDelete(`/admin/references/${ref.id}`);
         setReferences((prev) => prev.filter((item) => item.id !== ref.id));
         pushToast("success", "Referensi dihapus", ref.caption_text || "Item telah dihapus permanen.");
+        return null;
       } catch (err) {
-        pushToast("error", "Gagal menghapus referensi", errorMessage(err));
+        return errorMessage(err);
       }
     },
     [pushToast],
@@ -801,7 +827,7 @@ function useReferenceConsole() {
         );
       }
     },
-    [loadReferences, pushToast],
+    [loadReferences],
   );
 
   const hasActiveJob = jobs.some(isActiveJob);
@@ -872,7 +898,6 @@ function parseUploadError(status: number, body: string): string {
 
 type HarvestControlDeckProps = {
   taxonomy: TaxonomyData;
-  taxonomyLoading: boolean;
   busyMode: HarvestMode | null;
   onStartHarvest: (mode: "all-styles" | "keywords" | "urls", payload: Record<string, unknown>) => Promise<void>;
   onUploadFiles: (
@@ -884,7 +909,6 @@ type HarvestControlDeckProps = {
 
 function HarvestControlDeck({
   taxonomy,
-  taxonomyLoading,
   busyMode,
   onStartHarvest,
   onUploadFiles,
@@ -1332,7 +1356,7 @@ function JobMonitor({ jobs, loading, error, hasActiveJob, onRefresh, refreshing 
             }`}
           >
             <span className={`h-1.5 w-1.5 rounded-full ${hasActiveJob ? "animate-pulse bg-cyan-300" : "bg-slate-500"}`} />
-            {hasActiveJob ? "Polling aktif" : "Polling berhenti"}
+            <span>{hasActiveJob ? "Polling aktif" : "Polling berhenti"}</span>
           </span>
           <button
             type="button"
@@ -1534,8 +1558,13 @@ function ModerationGrid({
       subtitle="Filter status, gaya, dan teks. Aktifkan re-classify AI atau edit blueprint per referensi."
       action={
         <div className="flex items-center gap-2">
-          <span className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 font-mono text-[10px] text-slate-400">
-            {filtered.length} / {references.length}
+          <span
+            className="notranslate rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 font-mono text-[10px] text-slate-400"
+            translate="no"
+          >
+            <span>{filtered.length}</span>
+            <span> / </span>
+            <span>{references.length}</span>
           </span>
         </div>
       }
@@ -1665,7 +1694,7 @@ function ModerationGrid({
             {filtered.map((ref) => (
               <ReferenceCard
                 key={ref.id}
-                ref={ref}
+                item={ref}
                 taxonomy={taxonomy}
                 busy={busyId === ref.id}
                 busyAction={busyId === ref.id ? busyAction : null}
@@ -1677,9 +1706,13 @@ function ModerationGrid({
             ))}
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3 text-[10px] text-slate-500">
-            <span>
-              Menampilkan {filtered.length} dari {references.length} referensi
-              {references.length > 100 ? " · batas katalog publik 100" : ""}
+            <span className="notranslate" translate="no">
+              <span>Menampilkan </span>
+              <span>{filtered.length}</span>
+              <span> dari </span>
+              <span>{references.length}</span>
+              <span> referensi</span>
+              {references.length > 100 ? <span> · batas katalog publik 100</span> : null}
             </span>
             <span className="font-mono uppercase tracking-wider text-slate-600">Material You · Neon</span>
           </div>
@@ -1690,7 +1723,7 @@ function ModerationGrid({
 }
 
 type ReferenceCardProps = {
-  ref: AdminReference;
+  item: AdminReference;
   taxonomy: TaxonomyData;
   busy: boolean;
   busyAction: "approve" | "reject" | "reclassify" | null;
@@ -1701,7 +1734,7 @@ type ReferenceCardProps = {
 };
 
 function ReferenceCard({
-  ref: item,
+  item,
   taxonomy,
   busy,
   busyAction,
@@ -1720,7 +1753,10 @@ function ReferenceCard({
       : Math.max(0, Math.min(100, item.quality_score));
 
   return (
-    <article className="group flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/[0.025] transition-all duration-300 hover:-translate-y-0.5 hover:border-cyan-300/40 hover:shadow-[0_0_34px_rgba(0,240,255,0.12)]">
+    <article
+      className="notranslate group flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/[0.025] transition-all duration-300 hover:-translate-y-0.5 hover:border-cyan-300/40 hover:shadow-[0_0_34px_rgba(0,240,255,0.12)]"
+      translate="no"
+    >
       <div className="relative aspect-[4/3] overflow-hidden bg-slate-900">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -1805,7 +1841,7 @@ function ReferenceCard({
             className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-300/25 bg-emerald-400/10 px-2 py-1.5 text-[10px] font-bold text-emerald-100 transition hover:bg-emerald-400/20 disabled:opacity-40"
           >
             {busy && busyAction === "approve" ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-emerald-300/30 border-t-emerald-100" /> : <Icon name="check" className="h-3 w-3" />}
-            Approve
+            <span>Approve</span>
           </button>
           <button
             type="button"
@@ -1814,7 +1850,7 @@ function ReferenceCard({
             className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border-rose-300/20 bg-rose-400/10 px-2 py-1.5 text-[10px] font-bold text-rose-100 transition hover:bg-rose-400/20 disabled:opacity-40"
           >
             {busy && busyAction === "reject" ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-rose-300/30 border-t-rose-100" /> : <Icon name="x" className="h-3 w-3" />}
-            Reject
+            <span>Reject</span>
           </button>
           <button
             type="button"
@@ -2112,11 +2148,13 @@ function DeleteConfirmDialog({
   onClose,
   onConfirm,
   busy,
+  error,
 }: {
   reference: AdminReference | null;
   onClose: () => void;
   onConfirm: () => void;
   busy: boolean;
+  error: string | null;
 }) {
   if (!reference) return null;
   return (
@@ -2125,6 +2163,7 @@ function DeleteConfirmDialog({
       subtitle="Tindakan ini permanen dan tidak dapat dikembalikan."
       onClose={onClose}
       width="max-w-md"
+      disableTranslate
       footer={
         <>
           <button
@@ -2133,7 +2172,7 @@ function DeleteConfirmDialog({
             disabled={busy}
             className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] font-semibold text-slate-300 transition hover:border-white/25 hover:text-white disabled:opacity-50"
           >
-            Batal
+            <span>Batal</span>
           </button>
           <button
             type="button"
@@ -2142,11 +2181,16 @@ function DeleteConfirmDialog({
             className="inline-flex items-center gap-2 rounded-full bg-rose-400/15 px-4 py-2 text-[11px] font-bold text-rose-50 ring-1 ring-inset ring-rose-300/40 transition hover:bg-rose-400/25 disabled:opacity-50"
           >
             {busy ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-rose-300/30 border-t-rose-100" /> : <Icon name="trash" className="h-3.5 w-3.5" />}
-            Hapus Permanen
+            <span>{busy ? "Menghapus…" : "Hapus Permanen"}</span>
           </button>
         </>
       }
     >
+      {error && (
+        <div className="mb-3 rounded-2xl border border-rose-300/30 bg-rose-400/10 px-3 py-2 text-[11px] leading-relaxed text-rose-100">
+          <span>Gagal menghapus: {error}</span>
+        </div>
+      )}
       <div className="flex items-start gap-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -2172,7 +2216,41 @@ function DeleteConfirmDialog({
 /* Panel                                                               */
 /* ------------------------------------------------------------------ */
 
-export function ReferenceHarvesterPanel() {
+/** Menangkap error render di panel ini agar tidak memutihkan seluruh /admin. */
+class PanelErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
+  state = { error: null as string | null };
+
+  static getDerivedStateFromError(err: unknown): { error: string } {
+    return { error: errorMessage(err) };
+  }
+
+  componentDidCatch(err: unknown): void {
+    console.error("ReferenceHarvesterPanel crash tertangkap:", err);
+  }
+
+  render(): ReactNode {
+    if (this.state.error) {
+      return (
+        <div className="rounded-3xl border border-rose-300/25 bg-rose-400/10 px-5 py-8 text-center">
+          <p className="text-sm font-bold text-rose-100">Galeri Referensi gagal dimuat</p>
+          <p className="mx-auto mt-1 max-w-md text-[11px] leading-relaxed text-rose-100/80">
+            {this.state.error}
+          </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ error: null })}
+            className="mt-3 rounded-full border border-rose-300/30 px-4 py-1.5 text-[11px] font-semibold text-rose-50 transition hover:bg-rose-400/10"
+          >
+            <span>Coba lagi</span>
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function ReferenceHarvesterPanelView() {
   const consoleState = useReferenceConsole();
   const {
     references,
@@ -2203,6 +2281,7 @@ export function ReferenceHarvesterPanel() {
   const [editing, setEditing] = useState<AdminReference | null>(null);
   const [deleting, setDeleting] = useState<AdminReference | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [refreshingJobs, setRefreshingJobs] = useState(false);
 
   const runHarvest = useCallback(
@@ -2279,10 +2358,21 @@ export function ReferenceHarvesterPanel() {
   const handleDeleteConfirm = useCallback(async () => {
     if (!deleting) return;
     setDeletingBusy(true);
-    await deleteReference(deleting);
+    setDeleteError(null);
+    const failure = await deleteReference(deleting);
     setDeletingBusy(false);
+    if (failure) {
+      // Biarkan dialog tetap terbuka dengan pesan inline; halaman tidak crash.
+      setDeleteError(failure);
+      return;
+    }
     setDeleting(null);
   }, [deleting, deleteReference]);
+
+  const handleDeleteClose = useCallback(() => {
+    setDeleting(null);
+    setDeleteError(null);
+  }, []);
 
   const handleRefreshJobs = useCallback(async () => {
     setRefreshingJobs(true);
@@ -2315,11 +2405,19 @@ export function ReferenceHarvesterPanel() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[10px] text-slate-300">
-              {references.length} referensi
+            <span
+              className="notranslate rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[10px] text-slate-300"
+              translate="no"
+            >
+              <span>{loadingRefs ? "…" : references.length}</span>
+              <span> referensi</span>
             </span>
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[10px] text-slate-300">
-              {jobs.length} job
+            <span
+              className="notranslate rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[10px] text-slate-300"
+              translate="no"
+            >
+              <span>{loadingJobs ? "…" : jobs.length}</span>
+              <span> pekerjaan</span>
             </span>
             <button
               type="button"
@@ -2346,7 +2444,6 @@ export function ReferenceHarvesterPanel() {
       >
         <HarvestControlDeck
           taxonomy={taxonomy}
-          taxonomyLoading={taxonomyLoading}
           busyMode={busyMode}
           onStartHarvest={runHarvest}
           onUploadFiles={handleUploadFiles}
@@ -2390,18 +2487,28 @@ export function ReferenceHarvesterPanel() {
 
       <DeleteConfirmDialog
         reference={deleting}
-        onClose={() => setDeleting(null)}
+        onClose={handleDeleteClose}
         onConfirm={handleDeleteConfirm}
         busy={deletingBusy}
+        error={deleteError}
       />
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
 
       {taxonomyError && (
         <p className="text-[10px] text-slate-600">
-          Taksonomi tidak tersedia: {taxonomyError}
+          <span>Taksonomi tidak tersedia: </span>
+          <span>{taxonomyError}</span>
         </p>
       )}
     </div>
+  );
+}
+
+export function ReferenceHarvesterPanel() {
+  return (
+    <PanelErrorBoundary>
+      <ReferenceHarvesterPanelView />
+    </PanelErrorBoundary>
   );
 }
