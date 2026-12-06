@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { LogoutButton } from "@/components/LogoutButton";
+import { ProjectCards } from "@/components/ProjectCards";
 import { serverGet } from "@/lib/server-api";
 import type { Project } from "@/lib/api";
 
@@ -13,15 +15,22 @@ type Health = {
   database: { status: string; tables: number | null };
 };
 
+type CurrentUser = {
+  email: string;
+  role: string;
+};
+
 export default async function Home() {
-  const [healthResult, projectsResult] = await Promise.all([
+  const [healthResult, projectsResult, meResult] = await Promise.all([
     serverGet<Health>("/health"),
     serverGet<Project[]>("/projects"),
+    serverGet<CurrentUser>("/auth/me"),
   ]);
 
   const health = healthResult.ok ? healthResult.data : null;
   const list = projectsResult.ok ? projectsResult.data : [];
   const ok = health?.status === "ok";
+  const isAdmin = meResult.ok && meResult.data?.role === "admin";
 
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100">
@@ -46,6 +55,15 @@ export default async function Home() {
             >
               Buat project booth
             </Link>
+            {isAdmin && (
+              <Link
+                href="/admin"
+                className="rounded-xl border border-slate-700 bg-slate-900/60 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-cyan-400/50 hover:text-white"
+              >
+                Dasbor Admin
+              </Link>
+            )}
+            <LogoutButton />
             <span className="flex items-center gap-2 text-xs text-slate-500">
               <span className={`h-2 w-2 rounded-full ${ok ? "bg-emerald-400" : "bg-red-500"}`} />
               {health
@@ -60,35 +78,7 @@ export default async function Home() {
             Project ({list.length})
           </h2>
 
-          {list.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-slate-800 px-4 py-12 text-center text-xs text-slate-600">
-              Belum ada project. Mulai dengan menentukan ukuran booth.
-            </p>
-          ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {list.map((p) => (
-                <Link
-                  key={p.id}
-                  href={`/projects/${p.id}`}
-                  className="flex flex-col gap-2 rounded-2xl border border-slate-800 bg-slate-900/40 p-5 transition hover:border-sky-700 hover:bg-slate-900/70"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="truncate text-sm font-medium">{p.title}</h3>
-                    <span className="shrink-0 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] uppercase tracking-wider text-slate-400">
-                      {p.booth_type}
-                    </span>
-                  </div>
-                  <p className="font-mono text-[11px] text-slate-500">
-                    {p.booth_width_cm} × {p.booth_length_cm} × {p.booth_height_cm} cm
-                  </p>
-                  <p className="font-mono text-[10px] text-slate-600">
-                    {((p.booth_width_cm / 100) * (p.booth_length_cm / 100)).toFixed(1)} m² ·{" "}
-                    {p.lighting_preset}
-                  </p>
-                </Link>
-              ))}
-            </div>
-          )}
+          <ProjectCards projects={list} />
         </section>
 
         <section className="grid gap-4 sm:grid-cols-3">

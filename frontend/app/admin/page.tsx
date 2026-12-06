@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiGet, apiPostJson } from "@/lib/api";
 import { ReferenceHarvesterPanel } from "@/components/admin/ReferenceHarvesterPanel";
+import { LogoutButton } from "@/components/LogoutButton";
 
 const ADMIN_TABS = [
   { id: "references", label: "Referensi" },
@@ -50,8 +52,17 @@ export default function AdminPage() {
   if (!user) return <div>Loading...</div>;
 
   return (
-    <div className="p-8">
-      <h1 className="text-2xl font-bold mb-4">Admin Dashboard</h1>
+    <div className="p-4 sm:p-8">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-bold sm:text-2xl">Admin Dashboard</h1>
+        <Link
+          href="/"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900/70 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-cyan-400/50 hover:text-white"
+        >
+          ← Halaman Utama
+        </Link>
+        <LogoutButton />
+      </div>
       <div className="flex flex-wrap gap-1 border-b border-white/10 pb-px">
         {ADMIN_TABS.map((tab) => {
           const active = activeTab === tab.id;

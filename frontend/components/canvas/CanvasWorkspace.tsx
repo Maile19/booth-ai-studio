@@ -48,6 +48,7 @@ type Props = {
   project: ProjectDetail;
   assets: Asset[];
   initialPlacements: Placement[];
+  isAdmin?: boolean;
 };
 
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
@@ -91,7 +92,7 @@ const SYNCABLE_LIGHTING: Record<string, string> = {
   neon_futuristic: "neon_futuristic",
 };
 
-export default function CanvasWorkspace({ project, assets, initialPlacements }: Props) {
+export default function CanvasWorkspace({ project, assets, initialPlacements, isAdmin = false }: Props) {
   const [placements, setPlacements] = useState<PlacementLike[]>(
     sortByZ(initialPlacements.map(toLike)),
   );
@@ -1153,7 +1154,11 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
       <ReferenceSelectorModal
         projectId={project.id}
         isOpen={referenceOpen}
+        isAdmin={isAdmin}
         onClose={() => setReferenceOpen(false)}
+        onDeleted={(referenceId) => {
+          if (selectedReference?.id === referenceId) void clearSelectedReference();
+        }}
         onApplied={(reference) => {
           setSelectedReference(reference);
           setReferenceImageUrl(reference.image_url);
