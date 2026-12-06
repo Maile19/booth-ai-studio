@@ -18,3 +18,7 @@ dependencies = [
     "sqlalchemy>=2.0",
     "uvicorn[standard]>=0.32",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
