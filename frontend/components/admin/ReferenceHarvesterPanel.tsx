@@ -20,6 +20,13 @@ import {
   requireLogin,
 } from "@/lib/api";
 import { LIGHTING_PRESETS } from "@/lib/canvas";
+import {
+  HARVEST_KEYWORD_CATEGORIES,
+  countKeywords,
+  splitKeywords,
+  toggleKeyword,
+  type HarvestKeywordCategoryId,
+} from "@/lib/harvesterKeywords";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -950,6 +957,7 @@ function HarvestControlDeck({
   const [autoApproveAll, setAutoApproveAll] = useState(true);
 
   const [keywordsText, setKeywordsText] = useState("");
+  const [pickerCategory, setPickerCategory] = useState<"all" | HarvestKeywordCategoryId>("all");
   const [maxPerKeyword, setMaxPerKeyword] = useState(8);
   const [styleHint, setStyleHint] = useState("");
   const [autoApproveKeywords, setAutoApproveKeywords] = useState(true);
@@ -1008,6 +1016,22 @@ function HarvestControlDeck({
       }),
     );
   };
+
+  const toggleKeywordPill = (keyword: string) => {
+    setKeywordsText((previous) => toggleKeyword(previous, keyword));
+    setKeywordsError(null);
+  };
+
+  const clearKeywords = () => {
+    setKeywordsText("");
+    setKeywordsError(null);
+  };
+
+  const selectedKeywordCount = countKeywords(keywordsText);
+  const activeKeywordsLower = useMemo(
+    () => new Set(splitKeywords(keywordsText).map((keyword) => keyword.toLowerCase())),
+    [keywordsText],
+  );
 
   const handleUrls = async () => {
     const parsed = parseList(urlsText);
@@ -1147,6 +1171,103 @@ function HarvestControlDeck({
               className="w-full resize-y rounded-xl border border-white/10 bg-[#0B0E18] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 outline-none transition focus:border-fuchsia-300/60"
             />
           </label>
+        </div>
+
+        {/* Kurasi kata kunci internasional: klik untuk tambah/hapus. */}
+        <div className="notranslate mt-2" translate="no">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] uppercase tracking-wider text-slate-500">
+              <span>Kata Kunci Cepat (Klik untuk tambah)</span>
+            </span>
+            <span className="flex items-center gap-2">
+              {selectedKeywordCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-300/30 bg-fuchsia-400/10 px-2 py-0.5 font-mono text-[9px] font-bold text-fuchsia-100">
+                  <span>{selectedKeywordCount}</span>
+                  <span>dipilih</span>
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={clearKeywords}
+                disabled={selectedKeywordCount === 0}
+                className="text-[10px] font-semibold text-slate-500 transition hover:text-fuchsia-200 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <span>Bersihkan</span>
+              </button>
+            </span>
+          </div>
+
+          <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Kategori kata kunci">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={pickerCategory === "all"}
+              onClick={() => setPickerCategory("all")}
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold transition-all duration-300 active:scale-[0.98] ${
+                pickerCategory === "all"
+                  ? "bg-gradient-to-r from-fuchsia-400/25 via-pink-500/20 to-cyan-400/25 text-white ring-1 ring-inset ring-fuchsia-300/50"
+                  : "border border-white/10 bg-white/[0.025] text-slate-400 hover:border-white/25 hover:text-slate-200"
+              }`}
+            >
+              <span>Semua</span>
+            </button>
+            {HARVEST_KEYWORD_CATEGORIES.map((category) => {
+              const active = pickerCategory === category.id;
+              return (
+                <button
+                  key={category.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setPickerCategory(category.id)}
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold transition-all duration-300 active:scale-[0.98] ${
+                    active
+                      ? "bg-gradient-to-r from-fuchsia-400/25 via-pink-500/20 to-cyan-400/25 text-white ring-1 ring-inset ring-fuchsia-300/50"
+                      : "border border-white/10 bg-white/[0.025] text-slate-400 hover:border-white/25 hover:text-slate-200"
+                  }`}
+                >
+                  <span>{category.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-1 max-h-40 overflow-y-auto rounded-xl border border-white/10 bg-white/[0.015] p-2">
+            {(pickerCategory === "all" ? HARVEST_KEYWORD_CATEGORIES : HARVEST_KEYWORD_CATEGORIES.filter((category) => category.id === pickerCategory)).map(
+              (category) => (
+                <div key={category.id} className="mb-2 last:mb-0">
+                  {pickerCategory === "all" && (
+                    <p className="mb-1 px-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                      <span>{category.label}</span>
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-1.5">
+                    {category.keywords.map((keyword) => {
+                      const active = activeKeywordsLower.has(keyword.toLowerCase());
+                      return (
+                        <button
+                          key={keyword}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleKeywordPill(keyword)}
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-semibold transition-all duration-300 active:scale-[0.97] ${
+                            active
+                              ? "border-cyan-300/60 bg-cyan-400/15 text-cyan-50 shadow-[0_0_18px_rgba(0,240,255,0.25)]"
+                              : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-fuchsia-300/40 hover:text-fuchsia-50"
+                          }`}
+                        >
+                          <span className={active ? "font-bold text-cyan-200" : "font-bold text-slate-600"}>
+                            {active ? "✓" : "+"}
+                          </span>
+                          <span>{keyword}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ),
+            )}
+          </div>
         </div>
 
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
