@@ -35,8 +35,11 @@ type Props = { onUploaded: (asset: AssetUploadResult) => void };
 export default function AssetUploadForm({ onUploaded }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const classifySeq = useRef(0);
+  const bgRunIdRef = useRef(0);
+  const previewUrlRef = useRef<string | null>(null);
 
   const [file, setFile] = useState<File | null>(null);
+  const [nobgFile, setNobgFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [name, setName] = useState("");
@@ -80,9 +83,32 @@ export default function AssetUploadForm({ onUploaded }: Props) {
     })();
   }, [loadCategories]);
 
+  const [isRemovingBg, setIsRemovingBg] = useState(false);
+  const [bgProgress, setBgProgress] = useState(0);
+  const [bgStage, setBgStage] = useState<"download" | "process">("download");
+  const [bgError, setBgError] = useState<string | null>(null);
+
+  const replacePreviewUrl = useCallback((nextUrl: string | null) => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    previewUrlRef.current = nextUrl;
+    setPreviewUrl(nextUrl);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      bgRunIdRef.current += 1;
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+    };
+  }, []);
+
   const dimsComplete = [dims.l, dims.w, dims.h].every((v) => Number(v) > 0);
   const canSubmit =
-    Boolean(file) && Boolean(category) && dimsComplete && !busy && !categoriesLoading;
+    Boolean(file) && Boolean(category) && dimsComplete && !busy && !categoriesLoading && !isRemovingBg;
 
   const classify = useCallback(async (fileToUse: File, nameHint: string) => {
     const seq = ++classifySeq.current;
@@ -132,56 +158,89 @@ export default function AssetUploadForm({ onUploaded }: Props) {
     setClassifying(false);
   }, []);
 
-  const [isRemovingBg, setIsRemovingBg] = useState(false);
-  const [bgProgress, setBgProgress] = useState(0);
-
-  const processFileWithBg = useCallback(async (file: File) => {
-    try {
+  const runBgRemoval = useCallback(
+    async (sourceFile: File, runId: number) => {
       setIsRemovingBg(true);
       setBgProgress(0);
-      const { removeBackground } = await import("@/lib/bgRemoval");
-      const processedBlob = await removeBackground(file, setBgProgress);
-      return new File([processedBlob], file.name.replace(/\.[^.]+$/, "") + ".png", { type: "image/png" });
-    } catch (e) {
-      console.warn("BG removal failed, falling back:", e);
-      return file;
-    } finally {
-      setIsRemovingBg(false);
-      setBgProgress(0);
-    }
-  }, []);
+      setBgStage("download");
+      setBgError(null);
+      try {
+        const { removeBackground } = await import("@/lib/bgRemoval");
+        const processedBlob = await removeBackground(sourceFile, (progress, key) => {
+          if (bgRunIdRef.current !== runId) return;
+          setBgProgress(progress);
+          setBgStage(key?.startsWith("fetch:") ? "download" : "process");
+        });
+        if (bgRunIdRef.current !== runId) return;
+        const processedPng = new File(
+          [processedBlob],
+          sourceFile.name.replace(/\.[^.]+$/, "") + "_nobg.png",
+          { type: "image/png" },
+        );
+        setNobgFile(processedPng);
+        replacePreviewUrl(URL.createObjectURL(processedPng));
+      } catch (e) {
+        if (bgRunIdRef.current !== runId) return;
+        console.warn("BG removal failed, falling back:", e);
+        setNobgFile(null);
+        setBgError("Penghapusan background AI gagal — gambar asli tetap siap diunggah.");
+      } finally {
+        if (bgRunIdRef.current === runId) {
+          setIsRemovingBg(false);
+          setBgProgress(0);
+        }
+      }
+    },
+    [replacePreviewUrl],
+  );
 
-  async function pickFile(f: File | null) {
+  function skipBgRemoval() {
+    bgRunIdRef.current += 1;
+    setIsRemovingBg(false);
+    setBgProgress(0);
+    setNobgFile(null);
+    setBgError("Penghapusan background dilewati — mengunggah foto asli.");
+  }
+
+  function pickFile(f: File | null) {
+    const runId = ++bgRunIdRef.current;
     setError(null);
     setResult(null);
     setClassifyNote(null);
+    setBgError(null);
+    setNobgFile(null);
+    setIsRemovingBg(false);
+    setBgProgress(0);
     if (!f) return;
     if (!ALLOWED.includes(f.type)) {
       setFile(null);
+      replacePreviewUrl(null);
       setError("Format harus JPG, PNG, atau WEBP.");
       return;
     }
     if (f.size > MAX_BYTES) {
       setFile(null);
+      replacePreviewUrl(null);
       setError(`Ukuran ${(f.size / 1024 / 1024).toFixed(1)} MB melebihi batas 10 MB.`);
       return;
     }
 
-    // In-browser removal
-    const processed = await processFileWithBg(f);
-    
-    const derivedName = name.trim() ? name : processed.name.replace(/\.[^.]+$/, "");
-    setFile(processed);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(URL.createObjectURL(processed));
+    const derivedName = name.trim() ? name : f.name.replace(/\.[^.]+$/, "");
+    setFile(f);
+    replacePreviewUrl(URL.createObjectURL(f));
     if (!name) setName(derivedName);
-    void classify(processed, derivedName);
+    void classify(f, derivedName);
+    void runBgRemoval(f, runId);
   }
 
   function clearFile() {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setPreviewUrl(null);
+    bgRunIdRef.current += 1;
+    replacePreviewUrl(null);
     setFile(null);
+    setNobgFile(null);
+    setIsRemovingBg(false);
+    setBgProgress(0);
+    setBgError(null);
     if (fileRef.current) fileRef.current.value = "";
   }
 
@@ -205,6 +264,7 @@ export default function AssetUploadForm({ onUploaded }: Props) {
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setTouched(true);
+    if (isRemovingBg) return;
     if (!file) return setError("Pilih foto barang terlebih dahulu.");
     if (!category) return setError("Pilih kategori aset.");
     if (!dimsComplete) return setError("Dimensi fisik (P, L, T) wajib diisi dan lebih dari 0.");
@@ -216,6 +276,9 @@ export default function AssetUploadForm({ onUploaded }: Props) {
 
     const form = new FormData();
     form.append("file", file);
+    if (nobgFile) {
+      form.append("nobg_file", nobgFile, nobgFile.name);
+    }
     form.append("name", name.trim() || "Aset tanpa nama");
     form.append("category", category || "other");
     form.append("category_slug", category);
@@ -325,6 +388,16 @@ export default function AssetUploadForm({ onUploaded }: Props) {
             <img
               src={previewUrl}
               alt="pratinjau"
+              style={
+                nobgFile
+                  ? {
+                      backgroundImage:
+                        "linear-gradient(45deg, #1e293b 25%, transparent 25%), linear-gradient(-45deg, #1e293b 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #1e293b 75%), linear-gradient(-45deg, transparent 75%, #1e293b 75%)",
+                      backgroundSize: "12px 12px",
+                      backgroundPosition: "0 0, 0 6px, 6px -6px, -6px 0",
+                    }
+                  : undefined
+              }
               className="h-16 w-16 shrink-0 rounded-lg border border-slate-700 bg-slate-950 object-contain"
             />
           ) : (
@@ -354,14 +427,37 @@ export default function AssetUploadForm({ onUploaded }: Props) {
 
         <div className="flex flex-wrap items-center gap-2">
           {isRemovingBg && (
-            <div className="flex flex-col gap-1 w-full max-w-[200px]">
-              <span className="text-[10px] text-sky-300">
-                {bgProgress < 100 ? `Menghapus background (${bgProgress}%)...` : "Finalisasi..."}
-              </span>
-              <div className="h-1 w-full bg-slate-800 rounded-full overflow-hidden">
-                <div className="h-full bg-sky-500 transition-all duration-300" style={{ width: `${bgProgress}%` }} />
+            <div className="flex items-center gap-2 w-full max-w-xs">
+              <div className="flex flex-1 flex-col gap-1">
+                <span className="text-[10px] text-sky-300">
+                  {bgStage === "download"
+                    ? `Mengunduh model AI (${bgProgress}%)...`
+                    : bgProgress < 100
+                      ? `Menghapus background (${bgProgress}%)...`
+                      : "Finalisasi..."}
+                </span>
+                <div className="h-1 w-full bg-slate-800 rounded-full overflow-hidden">
+                  <div className="h-full bg-sky-500 transition-all duration-300" style={{ width: `${bgProgress}%` }} />
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={skipBgRemoval}
+                className="shrink-0 rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[10px] font-medium text-slate-300 transition hover:border-slate-500 hover:text-white"
+              >
+                Lewati
+              </button>
             </div>
+          )}
+          {nobgFile && !isRemovingBg && (
+            <span className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+              Background dihapus
+            </span>
+          )}
+          {bgError && !isRemovingBg && (
+            <span className="rounded-full border border-amber-400/25 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-200">
+              {bgError}
+            </span>
           )}
           {classifying && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/25 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-medium text-cyan-200">
@@ -516,17 +612,19 @@ export default function AssetUploadForm({ onUploaded }: Props) {
           disabled={!canSubmit}
           className="rounded-xl bg-sky-500 px-6 py-3 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-sky-500/25 disabled:text-sky-200/70 disabled:ring-1 disabled:ring-inset disabled:ring-sky-700"
         >
-          {busy ? "Mengunggah…" : "Upload aset"}
+          {busy ? "Mengunggah…" : isRemovingBg ? "Menghapus background…" : "Upload aset"}
         </button>
         {!canSubmit && !busy && (
           <span className="text-[11px] text-slate-400">
             {categoriesLoading
               ? "Memuat kategori…"
-              : !file
-                ? "Pilih foto barang dulu"
-                : !category
-                  ? "Pilih kategori aset"
-                  : "Lengkapi dimensi P × L × T"}
+              : isRemovingBg
+                ? "Menunggu penghapusan background (atau klik Lewati)"
+                : !file
+                  ? "Pilih foto barang dulu"
+                  : !category
+                    ? "Pilih kategori aset"
+                    : "Lengkapi dimensi P × L × T"}
           </span>
         )}
       </div>
