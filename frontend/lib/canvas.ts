@@ -94,9 +94,9 @@ export function nextTopZ(placements: { z_index: number }[]): number {
   return placements.reduce((max, p) => Math.max(max, p.z_index), 0) + 1;
 }
 
-/** Normalisasi z_index menjadi 1..n agar tidak menumpuk nilai ekstrem. */
+/** Normalisasi z_index menjadi 1..n mengikuti urutan array saat ini. */
 export function renormalizeZ<T extends { z_index: number }>(items: T[]): T[] {
-  return sortByZ(items).map((item, index) => ({ ...item, z_index: index + 1 }));
+  return items.map((item, index) => ({ ...item, z_index: index + 1 }));
 }
 
 export const LIGHTING_PRESETS = [

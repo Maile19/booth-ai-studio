@@ -4,6 +4,8 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  apiGet,
+  apiGetReference,
   apiSend,
   exportProjectPdf,
   updateProjectLighting,
@@ -11,12 +13,14 @@ import {
   type LightingPreset,
   type Placement,
   type ProjectDetail,
+  type Reference,
 } from "@/lib/api";
 import {
   MINOR_GRID_CM,
   STAGE_H,
   STAGE_W,
   boothRect,
+  clamp,
   initialSize,
   nextTopZ,
   pxPerCm,
@@ -25,7 +29,7 @@ import {
   type PlacementLike,
 } from "@/lib/canvas";
 import { AIRenderStudioPanel } from "../AIRenderStudioPanel";
-import { ReferenceSelectorModal } from "@/components/ReferenceSelectorModal";
+import { ReferenceSelectorModal, type ReferenceItem } from "@/components/ReferenceSelectorModal";
 import { dataUrlToBlob, downloadDataUrl, type ExportMaps } from "@/lib/canvas-export";
 import type { AssetInfo, StageHandle } from "@/components/canvas/KonvaStage";
 import { LightingPanel } from "@/components/canvas/LightingPanel";
@@ -48,6 +52,43 @@ type Props = {
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
 
 const NUDGE_STEPS = [1, 2, 10] as const;
+
+const toReferenceItem = (ref: Reference): ReferenceItem => ({
+  id: ref.id,
+  source_url: ref.source_url ?? "",
+  image_url: ref.image_url,
+  thumbnail_url: ref.thumbnail_url ?? ref.image_url,
+  category_slug: ref.category_slug,
+  style_tags: ref.style_tags ?? [],
+  color_palette: ref.color_palette ?? [],
+  resolution: ref.resolution ?? "",
+  caption_text: ref.caption_text ?? "",
+  status: ref.status,
+  category_slugs: ref.category_slugs ?? [],
+  primary_style_slug: ref.primary_style_slug ?? null,
+  lighting_profile: ref.lighting_profile ?? null,
+  prompt_blueprint: ref.prompt_blueprint ?? null,
+  quality_score: ref.quality_score ?? null,
+});
+
+const STYLE_LABELS: Record<string, string> = {
+  eco_wood: "Eco-Wood / Natural",
+  modern_geometric: "Modern Geometric",
+  tech_futuristic: "Tech & Futuristic",
+  minimalist_scandi: "Minimalist / Scandinavian",
+  luxury_boutique: "Luxury / VIP Boutique",
+  industrial_raw: "Industrial / Urban",
+  playful_pop: "Pop-Art / Playful",
+  cultural_ethnic: "Traditional / Cultural",
+  modular_r8: "Standard Modular R8",
+};
+
+const SYNCABLE_LIGHTING: Record<string, string> = {
+  expo_daylight: "expo_daylight",
+  warm_boutique: "warm_boutique",
+  dramatic_spotlight: "dramatic_spotlight",
+  neon_futuristic: "neon_futuristic",
+};
 
 export default function CanvasWorkspace({ project, assets, initialPlacements }: Props) {
   const [placements, setPlacements] = useState<PlacementLike[]>(
@@ -109,7 +150,59 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
   const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(
     project.reference_image_url ?? null,
   );
+  const [selectedReference, setSelectedReference] = useState<ReferenceItem | null>(() =>
+    project.reference_image_url
+      ? {
+          id: project.reference_id ?? "",
+          source_url: "",
+          image_url: project.reference_image_url,
+          thumbnail_url: project.reference_image_url,
+          category_slug: "",
+          style_tags: [],
+          color_palette: [],
+          resolution: "",
+          caption_text: "Referensi aktif",
+          status: "approved",
+        }
+      : null,
+  );
   const [referenceOpen, setReferenceOpen] = useState(false);
+  const [referenceError, setReferenceError] = useState<string | null>(null);
+
+  // Hidrasi metadata referensi aktif dari detail referensi (bukan memuat katalog penuh),
+  // dengan fallback telusuri galeri lalu placeholder project.reference_image_url.
+  useEffect(() => {
+    const activeId = project.reference_id;
+    if (!activeId) return;
+    let cancelled = false;
+
+    apiGetReference(activeId)
+      .then((ref) => {
+        if (cancelled) return;
+        setSelectedReference(toReferenceItem(ref));
+        setReferenceImageUrl(ref.image_url);
+        setReferenceError(null);
+      })
+      .catch(() => {
+        // Fallback 1: telusuri galeri (berguna bila single-get 404/gagal).
+        return apiGet<{ items: ReferenceItem[] }>("/references?limit=100")
+          .then((res) => {
+            if (cancelled) return;
+            const found = res.items.find((item) => item.id === activeId);
+            if (found) {
+              setSelectedReference(found);
+              setReferenceImageUrl(found.image_url);
+            }
+          })
+          .catch(() => {
+            // Fallback 2: tetap placeholder dari project.reference_image_url.
+          });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [project.reference_id]);
 
   const stageRef = useRef<StageHandle>(null);
   const past = useRef<PlacementLike[][]>([]);
@@ -139,6 +232,19 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
     return map;
   }, [assets]);
 
+  async function clearSelectedReference() {
+    try {
+      // ProjectUpdate.reference_id menerima null secara eksplisit; PATCH ini
+      // mengosongkan referensi di DB tanpa mengubah field lain.
+      await apiSend("PATCH", `/projects/${project.id}`, { reference_id: null });
+      setSelectedReference(null);
+      setReferenceImageUrl(null);
+      setReferenceError(null);
+    } catch (err) {
+      setReferenceError(err instanceof Error ? err.message : "Gagal menghapus referensi");
+    }
+  }
+
   const stageAssets = useMemo(() => {
     const map: Record<string, AssetInfo> = {};
     assets.forEach((a) => {
@@ -161,6 +267,21 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
   const selectedAsset = selected ? assetById[selected.asset_id] : undefined;
   const displayScale = Math.min(1, stageWidth / STAGE_W);
 
+  // Zona spasial aktif = zona unik dari aset yang benar-benar terpasang di kanvas.
+  const placedAssetIds = useMemo(
+    () => new Set(placements.map((p) => p.asset_id)),
+    [placements],
+  );
+  const activeZones = useMemo(() => {
+    const zoneSet = new Set<NonNullable<Asset["placement_zone"]>>();
+    for (const asset of assets) {
+      if (placedAssetIds.has(asset.id) && asset.placement_zone) {
+        zoneSet.add(asset.placement_zone);
+      }
+    }
+    return Array.from(zoneSet);
+  }, [assets, placedAssetIds]);
+
   /* ---------- ukuran stage responsif (tanpa mengubah koordinat) ---------- */
   useEffect(() => {
     const el = boxRef.current;
@@ -177,13 +298,15 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
   const flush = useCallback(async () => {
     const ids = [...dirty.current];
     if (ids.length === 0) return;
-    dirty.current.clear();
     setSaveState("saving");
     try {
       const current = placementsRef.current;
       for (const id of ids) {
         const p = current.find((item) => item.id === id);
-        if (!p) continue;
+        if (!p) {
+          dirty.current.delete(id);
+          continue;
+        }
         await apiSend<Placement>("PATCH", `/projects/${project.id}/placements/${id}`, {
           pos_x_px: p.pos_x_px,
           pos_y_px: p.pos_y_px,
@@ -195,6 +318,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
           flip_x: p.flip_x,
           is_locked: p.is_locked,
         });
+        dirty.current.delete(id);
       }
       await apiSend("PUT", `/projects/${project.id}/canvas-state`, {
         canvas_json_state: JSON.stringify({ version: 1, placements: current }),
@@ -388,30 +512,49 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
 
   const changeLayer = useCallback(
     (dir: "front" | "forward" | "backward" | "back") => {
-      if (!selected) return;
-      snapshot();
+      if (!selected || selected.is_locked) return;
       const ordered = sortByZ(placementsRef.current);
       const index = ordered.findIndex((p) => p.id === selected.id);
       if (index < 0) return;
-      const swap = (target: number) => {
-        if (target < 0 || target >= ordered.length) return;
-        const a = ordered[index];
-        const b = ordered[target];
-        ordered[index] = b;
-        ordered[target] = a;
-      };
-      if (dir === "front") swap(ordered.length - 1);
-      else if (dir === "back") swap(0);
-      else if (dir === "forward") swap(Math.min(ordered.length - 1, index + 1));
-      else swap(Math.max(0, index - 1));
 
+      if (dir === "front") {
+        if (index === ordered.length - 1) return;
+        const [item] = ordered.splice(index, 1);
+        ordered.push(item);
+      } else if (dir === "back") {
+        if (index === 0) return;
+        const [item] = ordered.splice(index, 1);
+        ordered.unshift(item);
+      } else if (dir === "forward") {
+        if (index >= ordered.length - 1) return;
+        const tmp = ordered[index + 1];
+        ordered[index + 1] = ordered[index];
+        ordered[index] = tmp;
+      } else {
+        if (index <= 0) return;
+        const tmp = ordered[index - 1];
+        ordered[index - 1] = ordered[index];
+        ordered[index] = tmp;
+      }
+
+      snapshot();
+      const prevZById = new Map(placementsRef.current.map((p) => [p.id, p.z_index]));
       const normalized = renormalizeZ(ordered);
       setPlacements(normalized);
-      normalized.forEach((p) => dirty.current.add(p.id));
+      normalized.forEach((p) => {
+        if (prevZById.get(p.id) !== p.z_index) {
+          dirty.current.add(p.id);
+        }
+      });
       scheduleSave();
     },
     [scheduleSave, selected, snapshot],
   );
+
+  const toggleFlip = useCallback(() => {
+    if (!selected || selected.is_locked) return;
+    update(selected.id, { flip_x: !selected.flip_x }, { history: true });
+  }, [selected, update]);
 
   /* ---------- keyboard ---------- */
   useEffect(() => {
@@ -483,23 +626,49 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
       const rect = boxRef.current.getBoundingClientRect();
       const sx = (e.clientX - rect.left) / displayScale;
       const sy = (e.clientY - rect.top) / displayScale;
-      void addAsset(asset, sx, sy);
+      const size = initialSize(
+        {
+          dim_length_cm: asset.dim_length_cm,
+          dim_width_cm: asset.dim_width_cm,
+          dim_height_cm: asset.dim_height_cm,
+        },
+        booth,
+      );
+      let x = sx - size.width / 2;
+      let y = sy - size.height / 2;
+      if (snapToGrid) {
+        const box = boothRect(booth);
+        const stepPx = MINOR_GRID_CM * pxPerCm(booth);
+        x = box.x + Math.round((x - box.x) / stepPx) * stepPx;
+        y = box.y + Math.round((y - box.y) / stepPx) * stepPx;
+      }
+      x = clamp(x, 0, Math.max(0, STAGE_W - size.width));
+      y = clamp(y, 0, Math.max(0, STAGE_H - size.height));
+      void addAsset(asset, x, y);
     },
-    [addAsset, assetById, displayScale],
+    [addAsset, assetById, booth, displayScale, snapToGrid],
   );
 
   const scale = pxPerCm(booth);
 
+  const activeReference = selectedReference;
+  const activeStyleSlug =
+    activeReference?.category_slug || activeReference?.category_slugs?.[0] || "";
+  const activeStyleLabel = activeStyleSlug ? STYLE_LABELS[activeStyleSlug] ?? activeStyleSlug : "";
+  const syncableLighting = activeReference?.lighting_profile
+    ? SYNCABLE_LIGHTING[activeReference.lighting_profile]
+    : undefined;
+
   return (
-    <section className="mt-8 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+    <section className="mt-8 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] text-slate-200">
       {/* ---- kolom kiri: toolbar + kanvas + daftar aset ---- */}
       <div className="flex min-w-0 flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/40 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-panel backdrop-blur-xl px-3 py-2">
           <button
             type="button"
             onClick={undo}
             disabled={histSize.past === 0}
-            className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-300 disabled:opacity-35"
+            className="rounded-full border border-slate-700 px-3 py-1 text-[11px] text-slate-300 hover:border-sky-500 disabled:opacity-35 transition"
             title="Ctrl+Z"
           >
             ↶ Undo
@@ -508,18 +677,18 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
             type="button"
             onClick={redo}
             disabled={histSize.future === 0}
-            className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-300 disabled:opacity-35"
+            className="rounded-full border border-slate-700 px-3 py-1 text-[11px] text-slate-300 hover:border-sky-500 disabled:opacity-35 transition"
             title="Ctrl+Shift+Z / Ctrl+Y"
           >
             Redo ↷
           </button>
           <span className="mx-1 h-4 w-px bg-slate-800" />
-          <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
-            <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} />
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+            <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} className="accent-sky-400" />
             Grid
           </label>
-          <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
-            <input type="checkbox" checked={snapToGrid} onChange={(e) => setSnapToGrid(e.target.checked)} />
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+            <input type="checkbox" checked={snapToGrid} onChange={(e) => setSnapToGrid(e.target.checked)} className="accent-sky-400" />
             Snap
           </label>
           <span className="text-[10px] text-slate-500">Preset: {preset}</span>
@@ -538,7 +707,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
             <button
               type="button"
               onClick={() => void flush()}
-              className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300"
+              className="rounded-full border border-slate-700 px-3 py-1 text-slate-300 hover:border-sky-500 transition"
             >
               Simpan
             </button>
@@ -546,17 +715,17 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
               type="button"
               onClick={() => void downloadPdf()}
               disabled={exporting}
-              className="rounded-lg border border-sky-500/40 px-3 py-1.5 font-semibold text-sky-200 disabled:opacity-60"
+              className="rounded-full border border-sky-500/40 px-3 py-1 font-semibold text-sky-200 hover:border-sky-400 disabled:opacity-60 transition"
             >
-              {exporting ? "Mengunduh PDF…" : "Export PDF Layout Sheet"}
+              {exporting ? "Mengunduh PDF…" : "Export PDF Layout"}
             </button>
             <button
               type="button"
               onClick={() => void runExport()}
               disabled={exporting}
-              className="rounded-lg bg-sky-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-60"
+              className="rounded-full bg-gradient-to-r from-sky-500 to-blue-600 px-3 py-1 font-semibold text-white shadow-lg disabled:opacity-60 transition"
             >
-              {exporting ? "Mengekspor…" : "Preview 3 Peta Ekspor"}
+              {exporting ? "Mengekspor…" : "Preview 3 Peta"}
             </button>
           </span>
         </div>
@@ -565,7 +734,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
           ref={boxRef}
           onDragOver={(e) => e.preventDefault()}
           onDrop={handleDrop}
-          className="mx-auto overflow-hidden rounded-xl border border-slate-800 bg-slate-950"
+          className="mx-auto overflow-hidden rounded-3xl border border-slate-800 bg-slate-950 neon-border"
           style={{ width: Math.round(STAGE_W * displayScale) }}
         >
           <KonvaStage
@@ -610,55 +779,85 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
           />
         </div>
 
-        {/* ---- Background referensi aktif (BackgroundLayer) ---- */}
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/40 px-3 py-2 text-[11px]">
-          <span className="uppercase tracking-wider text-slate-400">Background referensi</span>
-          {referenceImageUrl ? (
-            <>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={referenceImageUrl}
-                alt="Referensi aktif"
-                className="h-8 w-12 rounded border border-slate-700 object-cover"
-              />
-              <button
-                type="button"
-                onClick={() => setReferenceOpen(true)}
-                className="rounded border border-sky-700 px-2 py-1 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/10"
-              >
-                Ganti
-              </button>
-              <span className="ml-auto font-mono text-[10px] text-slate-500">
-                BackgroundLayer · opacity 0.6 · tersimpan di proyek
-              </span>
-            </>
-          ) : (
-            <>
-              <span className="text-slate-500">Belum ada — pilih referensi di galeri.</span>
-              <button
-                type="button"
-                onClick={() => setReferenceOpen(true)}
-                className="rounded border border-sky-700 px-2 py-1 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/10"
-              >
-                Pilih Referensi
-              </button>
-            </>
+        {/* ---- Selected reference preview (BackgroundLayer) ---- */}
+        <div className="rounded-2xl border border-white/10 bg-[#05050A]/80 p-3 backdrop-blur-xl">
+          <div className="flex flex-wrap items-center gap-3">
+            {activeReference ? (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={activeReference.thumbnail_url || activeReference.image_url}
+                  alt={activeReference.caption_text || "Referensi aktif"}
+                  className="h-14 w-14 shrink-0 rounded-xl border border-white/10 bg-slate-950 object-cover"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate text-xs font-semibold text-slate-100">
+                      {activeReference.caption_text || "Referensi aktif"}
+                    </p>
+                    <span className="rounded-full bg-gradient-to-r from-cyan-400/15 to-fuchsia-400/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 ring-1 ring-inset ring-cyan-300/25">
+                      {activeStyleLabel || "Referensi"}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
+                    {activeReference.category_slugs?.join(" · ") || activeReference.category_slug || "BackgroundLayer · opacity 0.6"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReferenceOpen(true)}
+                  className="rounded-full border border-cyan-300/30 px-3 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-400/10"
+                >
+                  Ganti
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void clearSelectedReference()}
+                  className="rounded-full border border-white/10 px-3 py-1 text-[10px] font-semibold text-slate-300 transition hover:border-red-300/40 hover:text-red-200"
+                >
+                  Hapus
+                </button>
+                {syncableLighting && (
+                  <button
+                    type="button"
+                    onClick={() => pickLighting(syncableLighting)}
+                    className="rounded-full border border-fuchsia-300/30 bg-fuchsia-400/10 px-3 py-1 text-[10px] font-semibold text-fuchsia-100 transition hover:bg-fuchsia-400/20"
+                    title="Terapkan lighting_profile referensi ke preset Lighting & Mood"
+                  >
+                    Sinkron Cahaya
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <span className="text-slate-500">Belum ada — pilih referensi di galeri.</span>
+                <button
+                  type="button"
+                  onClick={() => setReferenceOpen(true)}
+                  className="ml-auto rounded-full border border-cyan-300/30 px-3 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-400/10"
+                >
+                  Pilih Referensi
+                </button>
+              </>
+            )}
+          </div>
+          {referenceError && (
+            <p className="mt-2 text-[10px] text-red-300">{referenceError}</p>
           )}
         </div>
 
         {error && (
-          <div className="rounded-xl border border-red-900/60 bg-red-950/40 px-4 py-2.5 text-xs text-red-200">
+          <div className="rounded-2xl border border-red-900/60 bg-red-950/40 px-4 py-2.5 text-xs text-red-200">
             {error}
           </div>
         )}
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/30 p-4">
+        <div className="rounded-3xl border border-slate-800 bg-panel backdrop-blur-xl p-5 neon-border">
           <h3 className="text-[11px] uppercase tracking-widest text-slate-400">
             Aset siap ditempatkan · {assets.length}
           </h3>
           <p className="mt-1 text-[11px] text-slate-500">
-            Klik “+ Kanvas” atau tarik kartu ke area kanvas. Skala awal memakai dimensi fisik asli
-            ({scale.toFixed(2)} px/cm).
+            Klik “+ Kanvas” atau tarik kartu ke area kanvas.
           </p>
           <ul className="mt-3 grid gap-2 sm:grid-cols-2">
             {assets.map((asset) => (
@@ -666,13 +865,13 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
                 key={asset.id}
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData("text/asset-id", asset.id)}
-                className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-950/60 p-2"
+                className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-950/60 p-3 hover:border-sky-500/50 transition cursor-grab"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={asset.nobg_png_url || asset.original_url}
                   alt={asset.name}
-                  className="h-10 w-10 shrink-0 rounded border border-slate-800 bg-slate-900 object-contain"
+                  className="h-10 w-10 shrink-0 rounded-lg border border-slate-800 bg-slate-900 object-contain"
                 />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs text-slate-200">{asset.name}</p>
@@ -683,12 +882,13 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
                 <button
                   type="button"
                   onClick={() => void addAsset(asset)}
-                  className="rounded border border-sky-700 px-2 py-1 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/10"
+                  className="rounded-full border border-sky-700 px-3 py-1 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/10 transition"
                 >
                   + Kanvas
                 </button>
               </li>
             ))}
+
             {assets.length === 0 && (
               <li className="text-xs text-slate-500">
                 Belum ada aset. Unggah foto barang di panel di bawah, lalu tempatkan ke kanvas.
@@ -700,13 +900,20 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
         <AIRenderStudioPanel
           projectId={project.id}
           lightingPreset={preset}
+          lightingIntensity={lightIntensity}
+          lightingWarmth={lightWarmth}
+          lightingAmbience={lightAmbience}
+          referenceId={project.reference_id}
+          referenceTitle={activeReference?.caption_text?.trim() || "Referensi aktif"}
+          placementCount={placements.length}
+          zones={activeZones}
           onLightingPresetChange={pickLighting}
           onExportMaps={runExport}
         />
       </div>
 
       {/* ---- kolom kanan: inspector ---- */}
-      <aside className="flex flex-col gap-3 rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+      <aside className="flex flex-col gap-3 rounded-3xl border border-slate-800 bg-panel backdrop-blur-xl p-5 neon-border">
         <div className="flex items-center justify-between">
           <h2 className="text-[11px] uppercase tracking-widest text-slate-400">Inspector</h2>
           <span className="font-mono text-[10px] text-slate-500">
@@ -759,7 +966,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
                       if (Number.isNaN(value)) return;
                       update(selected.id, { [key]: value } as Partial<PlacementLike>, { history: true });
                     }}
-                    className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-600 disabled:opacity-50"
+                    className="rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-600 disabled:opacity-50 transition"
                   />
                 </label>
               ))}
@@ -776,10 +983,10 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
                       key={step}
                       type="button"
                       onClick={() => setNudgeStep(step)}
-                      className={`rounded border px-1.5 py-1 font-mono text-[10px] ${
+                      className={`rounded-full border px-2 py-1 font-mono text-[10px] transition ${
                         nudgeStep === step
-                          ? "border-sky-500 text-sky-300"
-                          : "border-slate-700 text-slate-400"
+                          ? "border-sky-500 bg-sky-500/10 text-sky-300"
+                          : "border-slate-700 text-slate-400 hover:border-slate-500"
                       }`}
                     >
                       {step}px
@@ -789,7 +996,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
                     type="button"
                     disabled={selected.is_locked}
                     onClick={() => nudge(0, -1, nudgeStep)}
-                    className="col-start-2 rounded border border-slate-700 py-1 text-[10px] text-slate-300 disabled:opacity-40"
+                    className="col-start-2 rounded-lg border border-slate-700 py-1 text-[10px] text-slate-300 hover:border-slate-500 disabled:opacity-40 transition"
                   >
                     ↑
                   </button>
@@ -797,7 +1004,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
                     type="button"
                     disabled={selected.is_locked}
                     onClick={() => nudge(-1, 0, nudgeStep)}
-                    className="rounded border border-slate-700 py-1 text-[10px] text-slate-300 disabled:opacity-40"
+                    className="rounded-lg border border-slate-700 py-1 text-[10px] text-slate-300 hover:border-slate-500 disabled:opacity-40 transition"
                   >
                     ←
                   </button>
@@ -805,7 +1012,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
                     type="button"
                     disabled={selected.is_locked}
                     onClick={() => nudge(0, 1, nudgeStep)}
-                    className="rounded border border-slate-700 py-1 text-[10px] text-slate-300 disabled:opacity-40"
+                    className="rounded-lg border border-slate-700 py-1 text-[10px] text-slate-300 hover:border-slate-500 disabled:opacity-40 transition"
                   >
                     ↓
                   </button>
@@ -813,7 +1020,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
                     type="button"
                     disabled={selected.is_locked}
                     onClick={() => nudge(1, 0, nudgeStep)}
-                    className="rounded border border-slate-700 py-1 text-[10px] text-slate-300 disabled:opacity-40"
+                    className="rounded-lg border border-slate-700 py-1 text-[10px] text-slate-300 hover:border-slate-500 disabled:opacity-40 transition"
                   >
                     →
                   </button>
@@ -827,16 +1034,36 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
             </div>
 
             <div className="grid grid-cols-2 gap-1.5">
-              <button type="button" onClick={() => changeLayer("front")} className={btnGhost}>
+              <button
+                type="button"
+                disabled={selected.is_locked}
+                onClick={() => changeLayer("front")}
+                className={btnGhost}
+              >
                 Bring to Front
               </button>
-              <button type="button" onClick={() => changeLayer("forward")} className={btnGhost}>
+              <button
+                type="button"
+                disabled={selected.is_locked}
+                onClick={() => changeLayer("forward")}
+                className={btnGhost}
+              >
                 Bring Forward
               </button>
-              <button type="button" onClick={() => changeLayer("backward")} className={btnGhost}>
+              <button
+                type="button"
+                disabled={selected.is_locked}
+                onClick={() => changeLayer("backward")}
+                className={btnGhost}
+              >
                 Send Backward
               </button>
-              <button type="button" onClick={() => changeLayer("back")} className={btnGhost}>
+              <button
+                type="button"
+                disabled={selected.is_locked}
+                onClick={() => changeLayer("back")}
+                className={btnGhost}
+              >
                 Send to Back
               </button>
             </div>
@@ -844,7 +1071,8 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => update(selected.id, { flip_x: !selected.flip_x }, { history: true })}
+                disabled={selected.is_locked}
+                onClick={toggleFlip}
                 className={btnGhost}
               >
                 {selected.flip_x ? "Unflip" : "Flip Horizontal"}
@@ -852,10 +1080,10 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
               <button
                 type="button"
                 onClick={() => update(selected.id, { is_locked: !selected.is_locked }, { history: true })}
-                className={`rounded-lg border px-2 py-1.5 text-[11px] ${
+                className={`rounded-lg border px-2 py-1.5 text-[11px] transition ${
                   selected.is_locked
                     ? "border-amber-600 bg-amber-500/10 text-amber-300"
-                    : "border-slate-700 text-slate-300"
+                    : "border-slate-700 text-slate-300 hover:border-slate-500"
                 }`}
               >
                 {selected.is_locked ? "🔒 Terkunci" : "Lock Position"}
@@ -867,7 +1095,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
                 type="button"
                 disabled={selected.is_locked}
                 onClick={() => void removePlacement(selected.id)}
-                className="rounded-lg border border-red-900 px-2 py-1.5 text-[11px] text-red-300 disabled:opacity-40"
+                className="rounded-lg border border-red-900 bg-red-950/20 px-2 py-1.5 text-[11px] text-red-300 hover:border-red-700 disabled:opacity-40 transition"
               >
                 Hapus
               </button>
@@ -945,14 +1173,18 @@ export default function CanvasWorkspace({ project, assets, initialPlacements }: 
         projectId={project.id}
         isOpen={referenceOpen}
         onClose={() => setReferenceOpen(false)}
-        onApplied={(url) => setReferenceImageUrl(url)}
+        onApplied={(reference) => {
+          setSelectedReference(reference);
+          setReferenceImageUrl(reference.image_url);
+          setReferenceError(null);
+        }}
       />
     </section>
   );
 }
 
 const btnGhost =
-  "rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:border-slate-500";
+  "rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:border-slate-500 disabled:opacity-40 transition";
 
 function toLike(p: Placement): PlacementLike {
   return {

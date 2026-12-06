@@ -329,14 +329,13 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
               offsetX={p.flip_x ? p.width_px : 0}
               opacity={1}
               draggable={!p.is_locked}
-              onMouseDown={() => {
-                onGestureStart();
-                onSelect(p.id);
-              }}
+              onMouseDown={() => onSelect(p.id)}
               onTap={() => onSelect(p.id)}
-              onTransformStart={() => onGestureStart()}
+              onTransformStart={() => {
+                if (!p.is_locked) onGestureStart();
+              }}
               onDragStart={() => {
-                onGestureStart();
+                if (!p.is_locked) onGestureStart();
                 onSelect(p.id);
               }}
               onDragEnd={(e) => {

@@ -14,12 +14,13 @@ type Health = {
 };
 
 export default async function Home() {
-  const [health, projects] = await Promise.all([
+  const [healthResult, projectsResult] = await Promise.all([
     serverGet<Health>("/health"),
     serverGet<Project[]>("/projects"),
   ]);
 
-  const list = projects ?? [];
+  const health = healthResult.ok ? healthResult.data : null;
+  const list = projectsResult.ok ? projectsResult.data : [];
   const ok = health?.status === "ok";
 
   return (
@@ -27,7 +28,7 @@ export default async function Home() {
       <div className="mx-auto flex max-w-6xl flex-col gap-10 px-6 py-14">
         <header className="flex flex-col gap-4">
           <span className="w-fit rounded-full border border-slate-700 px-3 py-1 text-xs uppercase tracking-widest text-slate-400">
-            Fase 1.3 · Booth Setup &amp; Asset Intake
+            Booth Canvas · Precision Layout &amp; AI Studio
           </span>
           <h1 className="text-4xl font-semibold tracking-tight">
             Virtual Exhibition Booth{" "}
@@ -99,9 +100,9 @@ export default async function Home() {
               "Selesai",
             ],
             [
-              "Berikutnya",
-              "Fase 1.4 — kanvas presisi react-konva (drag, nudge, layer, lock)",
-              "Menunggu",
+              "Kanvas presisi",
+              "Editor react-konva aktif (drag, micro-nudge, layer, lock, ekspor 3 peta)",
+              "Aktif",
             ],
           ].map(([title, body, tag]) => (
             <div key={title} className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
@@ -109,7 +110,7 @@ export default async function Home() {
                 <h3 className="text-sm font-medium">{title}</h3>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] uppercase tracking-wider ${
-                    tag === "Selesai"
+                    tag === "Selesai" || tag === "Aktif"
                       ? "bg-emerald-500/10 text-emerald-300"
                       : "bg-amber-500/10 text-amber-300"
                   }`}

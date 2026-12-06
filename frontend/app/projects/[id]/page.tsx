@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import CanvasWorkspace from "@/components/canvas/CanvasWorkspace";
 import ProjectWorkspace from "@/components/ProjectWorkspace";
@@ -10,13 +10,21 @@ export const dynamic = "force-dynamic";
 
 export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [project, assets, placements] = await Promise.all([
+  const [projectResult, assetsResult, placementsResult] = await Promise.all([
     serverGet<ProjectDetail>(`/projects/${id}`),
     serverGet<Asset[]>("/assets"),
     serverGet<Placement[]>(`/projects/${id}/placements`),
   ]);
 
-  if (!project) notFound();
+  if (!projectResult.ok) {
+    // 401 = belum login; jangan disamakan dengan project yang tidak ada.
+    if (projectResult.status === 401) redirect("/login");
+    notFound();
+  }
+
+  const project = projectResult.data;
+  const assets = assetsResult.ok ? assetsResult.data : [];
+  const placements = placementsResult.ok ? placementsResult.data : [];
 
   return (
     <>
@@ -30,10 +38,10 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       </div>
       <CanvasWorkspace
         project={project}
-        assets={assets ?? []}
-        initialPlacements={placements ?? []}
+        assets={assets}
+        initialPlacements={placements}
       />
-      <ProjectWorkspace project={project} initialAssets={assets ?? []} />
+      <ProjectWorkspace project={project} initialAssets={assets} />
     </>
   );
 }
