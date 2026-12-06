@@ -46,7 +46,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.db import models  # noqa: F401,E402  (registrasi metadata)
 from app.db.base import Base  # noqa: E402
-from app.db.models import CuratedReference, User  # noqa: E402
+from app.db.models import CuratedReference, User, ReferenceCategory, AssetCategory  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -86,16 +86,11 @@ def _bootstrap() -> None:
                     used_for_training=False,
                 )
             )
-        # Referensi yang TIDAK boleh dipakai (belum disetujui)
-        session.add(
-            CuratedReference(
-                id="ref-pending",
-                image_url="/media/refs/ref-pending.png",
-                category_slug="fnb-industrial",
-                caption_text="Referensi berstatus pending",
-                status="pending",
-            )
-        )
+        # Seed Taxonomy
+        session.add_all([
+            ReferenceCategory(dimension="style", slug="eco_wood", name="Eco-Wood / Natural", name_id="Eco-Wood / Natural"),
+            AssetCategory(slug="furniture_seating", name="Furniture & Seating", name_id="Furnitur & Tempat Duduk", placement_zone="floor")
+        ])
         session.commit()
     sync_engine.dispose()
 

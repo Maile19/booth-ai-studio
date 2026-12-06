@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import ai, assets, auth, health, placements, projects, references, admin, webhooks
+from app.api.routes import ai, assets, auth, health, placements, projects, references, admin, webhooks, taxonomy, admin_taxonomy
 from app.core.config import settings
 
 app = FastAPI(
@@ -27,7 +27,8 @@ app.add_middleware(
 )
 
 app.include_router(auth.router, prefix="/api")
-app.include_router(health.router, prefix="/api")
+app.include_router(health.router)  # alias /health
+app.include_router(health.router, prefix="/api")  # /api/health
 app.include_router(projects.router, prefix="/api")
 app.include_router(assets.router, prefix="/api")
 app.include_router(placements.router, prefix="/api")
@@ -35,10 +36,12 @@ app.include_router(references.router, prefix="/api")
 app.include_router(ai.router, prefix="/api")
 app.include_router(admin.router, prefix="/api")
 app.include_router(webhooks.router, prefix="/api")
+app.include_router(taxonomy.router, prefix="/api")
+app.include_router(admin_taxonomy.router, prefix="/api")
 
-# Sajikan media lokal HANYA saat STORAGE_BACKEND=local (development).
-# Produksi: URL aset menunjuk ke R2/S3 eksternal, bukan disk VPS.
-if settings.storage_backend == "local" and settings.environment.lower() not in {"production", "prod"}:
+# Sajikan media lokal saat STORAGE_BACKEND=local, termasuk production,
+# agar referensi/aset yang URL-nya /media/... tetap dapat diakses.
+if settings.storage_backend == "local":
     media_root = Path(settings.storage_local_root).resolve()
     media_root.mkdir(parents=True, exist_ok=True)
     app.mount("/media", StaticFiles(directory=media_root), name="media")

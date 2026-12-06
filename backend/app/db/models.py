@@ -95,6 +95,11 @@ class UserAsset(Base):
     dim_height_cm: Mapped[float] = mapped_column(Float, nullable=False)
     estimated_unit_price: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    
+    # New Phase 1 Columns
+    category_slug: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    placement_zone: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    auto_classified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
     user: Mapped[User] = relationship(back_populates="assets")
     placements: Mapped[list[CanvasPlacement]] = relationship(
@@ -137,6 +142,7 @@ class CuratedReference(Base):
     __table_args__ = (
         Index("ix_curated_references_category_status", "category_slug", "status"),
         Index("ix_curated_references_training", "used_for_training"),
+        Index("ix_curated_references_phash", "phash"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
@@ -150,7 +156,86 @@ class CuratedReference(Base):
     caption_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="approved", server_default="approved")
     used_for_training: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    # Taxonomy / classifier metadata. Semua nullable agar 60 baris live tidak berubah.
+    phash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    source_domain: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    primary_style_slug: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # JSON array berisi semua slug dimensi (style/layout/structure/industry/size)
+    # yang berlaku untuk referensi ini. Diganti filter multi-dimensi.
+    category_slugs: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt_blueprint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lighting_profile: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    quality_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    # Audit: tanggal terakhir dimodifikasi. NULL tidak dimaksudkan; baris lama
+    # di-backfill ke created_at oleh migration, dan ORM mengisi default ini.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+        default=datetime.utcnow,
+    )
+
+
+class ReferenceCategory(Base):
+    __tablename__ = "reference_categories"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    slug: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    name_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    dimension: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    icon: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class AssetCategory(Base):
+    __tablename__ = "asset_categories"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    slug: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    name_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    placement_zone: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    default_width_cm: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
+    default_depth_cm: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
+    default_height_cm: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
+    keywords: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class ReferenceImage(Base):
+    __tablename__ = "reference_images"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    local_image_url: Mapped[str] = mapped_column(Text, nullable=False)
+    thumbnail_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_domain: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    phash: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    primary_style_slug: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    prompt_blueprint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lighting_profile: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending")
+    quality_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+    
+    categories: Mapped[list[ReferenceCategory]] = relationship(secondary="reference_image_categories")
+
+
+class ReferenceImageCategory(Base):
+    __tablename__ = "reference_image_categories"
+    reference_image_id: Mapped[str] = mapped_column(String(36), ForeignKey("reference_images.id", ondelete="CASCADE"), primary_key=True)
+    category_id: Mapped[int] = mapped_column(Integer, ForeignKey("reference_categories.id", ondelete="CASCADE"), primary_key=True)
 
 
 class AiModelLora(Base):
@@ -234,3 +319,23 @@ class RabPricingConfig(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+class ReferenceHarvestJob(Base):
+    __tablename__ = "reference_harvest_jobs"
+    __table_args__ = (Index("ix_reference_harvest_jobs_status", "status"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    type: Mapped[str] = mapped_column(String(20), nullable=False) # 'all_styles', 'keyword', 'url_ingest'
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", server_default="queued")
+    processed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    approved_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    pending_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    rejected_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    duplicate_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    failed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    # Ringkasan traceback bila job gagal; nullable agar job berhasil tetap ringan.
+    error_log: Mapped[str | None] = mapped_column(Text, nullable=True)
