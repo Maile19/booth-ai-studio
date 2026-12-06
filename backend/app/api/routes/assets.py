@@ -7,10 +7,12 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.api.deps import get_current_user
 from app.db.models import User, UserAsset
 from app.db.session import get_db
 from app.schemas.asset import (
+    MAX_NOBG_UPLOAD_BYTES,
     MAX_UNIT_PRICE,
     MAX_UPLOAD_BYTES,
     AssetRead,
@@ -18,7 +20,7 @@ from app.schemas.asset import (
     ImageValidationError,
     sniff_image,
 )
-from app.services.bg_removal import remove_background
+from app.services.bg_removal import BgRemovalResult, remove_background
 from app.services.asset_classifier import classify_uploaded_asset
 from app.storage import get_storage
 
@@ -64,6 +66,7 @@ async def auto_classify_asset(
 @router.post("", response_model=AssetUploadResult, status_code=status.HTTP_201_CREATED)
 async def upload_asset(
     file: UploadFile = File(..., description="Foto barang (jpg/png/webp, maks 10 MB)"),
+    nobg_file: UploadFile | None = File(None, description="PNG transparan hasil background removal di browser (maks 12 MB)"),
     name: str = Form(..., min_length=1, max_length=120),
     category: str = Form("other"),
     category_slug: str | None = Form(None),
@@ -103,6 +106,35 @@ async def upload_asset(
             detail=str(exc),
         ) from exc
 
+    nobg_bytes: bytes | None = None
+    if nobg_file is not None:
+        nobg_declared = (nobg_file.content_type or "").split(";")[0].strip().lower()
+        if nobg_declared and nobg_declared not in {"image/png", "application/octet-stream"}:
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail=f"Tipe nobg_file harus PNG (diterima: {nobg_declared})",
+            )
+        raw_nobg = await nobg_file.read()
+        if raw_nobg:
+            if len(raw_nobg) > MAX_NOBG_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Ukuran file PNG tanpa background melebihi 12 MB",
+                )
+            try:
+                nobg_ct, _, _, _ = sniff_image(raw_nobg)
+            except ImageValidationError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                    detail=f"nobg_file tidak valid: {exc}",
+                ) from exc
+            if nobg_ct != "image/png":
+                raise HTTPException(
+                    status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                    detail=f"nobg_file harus berformat PNG (terdeteksi: {nobg_ct})",
+                )
+            nobg_bytes = raw_nobg
+
     # Auto classify if missing or auto
     auto_classified_flag = False
     if not category_slug or category_slug == "auto":
@@ -127,7 +159,16 @@ async def upload_asset(
         original_url = await storage.save(original_key, data, content_type)
         saved_keys.append(original_key)
 
-        bg = await remove_background(data, file.filename or f"upload{ext}", content_type)
+        if nobg_bytes is not None:
+            bg = BgRemovalResult(status="done", png_bytes=nobg_bytes)
+        elif settings.bg_removal_server_enabled:
+            bg = await remove_background(data, file.filename or f"upload{ext}", content_type)
+        else:
+            bg = BgRemovalResult(
+                status="skipped",
+                reason="Background removal dijalankan di browser (atau dilewati)",
+            )
+
         nobg_url: str | None = None
         if bg.status == "done" and bg.png_bytes:
             nobg_key = f"assets/{user.id}/{uuid.uuid4().hex}_nobg.png"

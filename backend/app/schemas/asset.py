@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 AssetCategory = Literal["chair", "table", "backdrop", "display", "led", "other"]
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_NOBG_UPLOAD_BYTES = 12 * 1024 * 1024
 
 # Batas atas harga: menjaga kolom INTEGER tetap dalam jangkauan 64-bit dan
 # menolak nilai absurd sebelum menyentuh storage/DB (dulu 10^30 -> HTTP 500 + file orphan).

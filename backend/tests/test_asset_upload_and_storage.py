@@ -212,8 +212,8 @@ def test_upload_asset_succeeds_in_production_local_when_bg_removal_fails(
         assert body["estimated_unit_price"] == 25000
         assert body["original_url"].startswith("/media/assets/")
         assert body["nobg_png_url"] is None
-        assert body["bg_removal_status"] == "failed"
-        assert body["bg_removal_reason"] == "timeout ke API background removal"
+        assert body["bg_removal_status"] == "skipped"
+        assert body["bg_removal_reason"] == "Background removal dijalankan di browser (atau dilewati)"
     finally:
         if created_id:
             del_res = client.delete(f"/api/assets/{created_id}", headers=auth_headers)

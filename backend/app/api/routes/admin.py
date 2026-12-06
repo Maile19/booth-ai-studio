@@ -4,6 +4,7 @@ from typing import Any, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
 
+from app.core.config import settings
 from app.db.session import get_db, AsyncSessionLocal
 from app.api.routes.auth import get_current_admin
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -300,7 +301,7 @@ async def get_system_monitor(db: AsyncSession = Depends(get_db)):
         },
         "integrations": {
             "replicate_render": "configured",
-            "bg_removal": "configured",
+            "bg_removal": "replicate-server" if settings.bg_removal_server_enabled else "client-side",
             "lora_training": "mock",
             "storage": "local"
         }

@@ -107,6 +107,7 @@ class Settings(BaseSettings):
     vision_gateway_model: str = "geminis"
     vision_timeout_seconds: float = 8.0
 
+    bg_removal_server_enabled: bool = False
     bg_removal_api_url: str | None = None
     bg_removal_api_key: str | None = None
     gpu_render_api_url: str | None = Field(
