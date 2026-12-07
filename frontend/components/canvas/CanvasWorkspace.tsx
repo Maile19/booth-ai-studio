@@ -102,6 +102,307 @@ const SYNCABLE_LIGHTING: Record<string, string> = {
   neon_futuristic: "neon_futuristic",
 };
 
+type InspectorPanelProps = {
+  placementsCount: number;
+  selected: PlacementLike | null;
+  selectedAsset?: Asset;
+  trim: TrimBox | null;
+  trimAspect: number | null;
+  pxPerCmVisual: number;
+  gridScale: number;
+  histVer: number;
+  nudgeStep: number;
+  onClose: () => void;
+  onUpdate: (
+    id: string,
+    patch: Partial<PlacementLike>,
+    opts?: { history?: boolean; save?: boolean },
+  ) => void;
+  onNudge: (dx: number, dy: number, step: number) => void;
+  onSetNudgeStep: (step: (typeof NUDGE_STEPS)[number]) => void;
+  onChangeLayer: (dir: LayerAction) => void;
+  onToggleFlip: () => void;
+  onDuplicate: (id: string) => void;
+  onRemove: (id: string) => void;
+  onResetScale: () => void;
+};
+
+/** Isi panel Inspektor — di-mount docked (lg) atau inline di bawah kanvas (<lg).
+ *
+ * Murni presentasional + callback; semua state tetap milik CanvasWorkspace
+ * sehingga kedua mount point berperilaku identik tanpa duplikasi logika.
+ */
+function InspectorPanel({
+  placementsCount,
+  selected,
+  selectedAsset,
+  trim,
+  trimAspect,
+  pxPerCmVisual,
+  gridScale,
+  histVer,
+  nudgeStep,
+  onClose,
+  onUpdate,
+  onNudge,
+  onSetNudgeStep,
+  onChangeLayer,
+  onToggleFlip,
+  onDuplicate,
+  onRemove,
+  onResetScale,
+}: InspectorPanelProps) {
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-[11px] uppercase tracking-widest text-slate-400">Inspector</h2>
+        <span className="font-mono text-[10px] text-slate-500">
+          {placementsCount} item · {selected ? `z${selected.z_index}` : "—"}
+        </span>
+        <MetallicButton
+          type="button"
+          size="icon"
+          onClick={onClose}
+          aria-label="Tutup Inspektor"
+        >
+          ✕
+        </MetallicButton>
+      </div>
+
+      {!selected && (
+        <p className="text-xs leading-relaxed text-slate-400">
+          Pilih item di kanvas untuk mengubah posisi presisi, rotasi, layer, dan kunci.
+          <br />
+          <span className="text-slate-500">
+            Shortcut: Arrow = 1px · Alt+Arrow = 2px · Shift+Arrow = 10px · Esc = batal pilih.
+          </span>
+        </p>
+      )}
+
+      {selected && (
+        <>
+          <div>
+            <p className="truncate text-sm font-medium text-slate-100">
+              {selectedAsset?.name ?? "Aset"}
+            </p>
+            <p className="font-mono text-[11px] text-slate-500">
+              {fmt(selectedAsset?.dim_length_cm)} × {fmt(selectedAsset?.dim_width_cm)} ×{" "}
+              {fmt(selectedAsset?.dim_height_cm)} cm · {(selected.scale_ratio * 100).toFixed(0)}%
+            </p>
+          </div>
+
+          {(() => {
+            if (!selectedAsset) return null;
+            const t = trueNodeSize(
+              {
+                dim_length_cm: selectedAsset.dim_length_cm,
+                dim_width_cm: selectedAsset.dim_width_cm,
+                dim_height_cm: selectedAsset.dim_height_cm,
+              },
+              pxPerCmVisual,
+              trim,
+              trimAspect,
+            );
+            const pct = selected.width_px / Math.max(1, t.width);
+            const outOfBand = pct < SCALE_LOCK_MIN || pct > SCALE_LOCK_MAX;
+            const visHcm =
+              (selected.height_px * (trim?.hRatio ?? 1)) / Math.max(0.05, pxPerCmVisual);
+            return (
+              <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+                <p className="font-mono text-[11px] text-slate-400">
+                  Visual sejati: {Math.round(t.width)}×{Math.round(t.height)} px ·{" "}
+                  {visHcm.toFixed(0)} cm tinggi terlihat · {(pct * 100).toFixed(0)}%
+                </p>
+                {outOfBand && (
+                  <p className="mt-1.5 rounded-xl border border-amber-300/25 bg-amber-400/10 px-2.5 py-1.5 text-[10px] font-semibold leading-relaxed text-amber-100">
+                    Di luar skala riil ({(pct * 100).toFixed(0)}% — toleransi 85%–115%)
+                  </p>
+                )}
+                <MetallicButton
+                  type="button"
+                  size="sm"
+                  disabled={selected.is_locked}
+                  onClick={() => void onResetScale()}
+                  className="mt-2 w-full"
+                >
+                  Reset Skala Asli (100%)
+                </MetallicButton>
+              </div>
+            );
+          })()}
+
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                ["X (px)", "pos_x_px"],
+                ["Y (px)", "pos_y_px"],
+                ["Width (px)", "width_px"],
+                ["Height (px)", "height_px"],
+                ["Scale", "scale_ratio"],
+                ["Rotation (°)", "rotation_deg"],
+              ] as const
+            ).map(([label, key]) => (
+              <label key={key} className="flex flex-col gap-1">
+                <span className="text-[11px] uppercase tracking-wide text-slate-300">{label}</span>
+                <input
+                  type="number"
+                  step={key === "scale_ratio" ? 0.01 : 1}
+                  disabled={selected.is_locked}
+                  value={round2(selected[key])}
+                  onChange={(e) => {
+                    const value = Number(e.target.value);
+                    if (Number.isNaN(value)) return;
+                    onUpdate(selected.id, { [key]: value } as Partial<PlacementLike>, { history: true });
+                  }}
+                  className="rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-600 disabled:opacity-50 transition"
+                />
+              </label>
+            ))}
+          </div>
+
+          <div className="mt-1">
+            <p className="mb-1 text-[10px] uppercase tracking-wider text-slate-400">
+              Micro-nudge
+            </p>
+            <div className="flex items-center gap-2">
+              <div className="grid grid-cols-3 gap-1">
+                {NUDGE_STEPS.map((step) => (
+                  <MetallicButton
+                    key={step}
+                    type="button"
+                    size="sm"
+                    onClick={() => onSetNudgeStep(step)}
+                    aria-pressed={nudgeStep === step}
+                    paused={nudgeStep !== step}
+                    className={nudgeStep === step ? undefined : "opacity-60"}
+                  >
+                    {step}px
+                  </MetallicButton>
+                ))}
+                <MetallicButton
+                  type="button"
+                  size="icon"
+                  disabled={selected.is_locked}
+                  onClick={() => onNudge(0, -1, nudgeStep)}
+                  className="col-start-2"
+                  aria-label="Geser ke atas"
+                >
+                  ↑
+                </MetallicButton>
+                <MetallicButton
+                  type="button"
+                  size="icon"
+                  disabled={selected.is_locked}
+                  onClick={() => onNudge(-1, 0, nudgeStep)}
+                  aria-label="Geser ke kiri"
+                >
+                  ←
+                </MetallicButton>
+                <MetallicButton
+                  type="button"
+                  size="icon"
+                  disabled={selected.is_locked}
+                  onClick={() => onNudge(0, 1, nudgeStep)}
+                  aria-label="Geser ke bawah"
+                >
+                  ↓
+                </MetallicButton>
+                <MetallicButton
+                  type="button"
+                  size="icon"
+                  disabled={selected.is_locked}
+                  onClick={() => onNudge(1, 0, nudgeStep)}
+                  aria-label="Geser ke kanan"
+                >
+                  →
+                </MetallicButton>
+              </div>
+              <p className="text-[10px] leading-tight text-slate-500">
+                step {nudgeStep}px
+                <br />
+                {selected.pos_x_px.toFixed(1)}, {selected.pos_y_px.toFixed(1)}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <MetallicButton
+              type="button"
+              size="sm"
+              disabled={selected.is_locked}
+              onClick={() => onChangeLayer("front")}
+            >
+              Bring to Front
+            </MetallicButton>
+            <MetallicButton
+              type="button"
+              size="sm"
+              disabled={selected.is_locked}
+              onClick={() => onChangeLayer("forward")}
+            >
+              Bring Forward
+            </MetallicButton>
+            <MetallicButton
+              type="button"
+              size="sm"
+              disabled={selected.is_locked}
+              onClick={() => onChangeLayer("backward")}
+            >
+              Send Backward
+            </MetallicButton>
+            <MetallicButton
+              type="button"
+              size="sm"
+              disabled={selected.is_locked}
+              onClick={() => onChangeLayer("back")}
+            >
+              Send to Back
+            </MetallicButton>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <MetallicButton
+              type="button"
+              size="sm"
+              disabled={selected.is_locked}
+              onClick={onToggleFlip}
+            >
+              {selected.flip_x ? "Unflip" : "Flip Horizontal"}
+            </MetallicButton>
+            <MetallicButton
+              type="button"
+              size="sm"
+              onClick={() => onUpdate(selected.id, { is_locked: !selected.is_locked }, { history: true })}
+              aria-pressed={selected.is_locked}
+            >
+              {selected.is_locked ? "🔒 Terkunci" : "Lock Position"}
+            </MetallicButton>
+            <MetallicButton type="button" size="sm" onClick={() => void onDuplicate(selected.id)}>
+              Duplikat
+            </MetallicButton>
+            <MetallicButton
+              type="button"
+              size="sm"
+              disabled={selected.is_locked}
+              onClick={() => void onRemove(selected.id)}
+              className="text-red-200"
+            >
+              Hapus
+            </MetallicButton>
+          </div>
+        </>
+      )}
+
+      <div className="mt-auto border-t border-slate-800 pt-3 text-[10px] leading-relaxed text-slate-500">
+        Stage virtual {STAGE_W}×{STAGE_H}px · grid {gridScale.toFixed(2)} px/cm · visual{" "}
+        {pxPerCmVisual.toFixed(2)} px/cm · grid minor {MINOR_GRID_CM}cm
+        <br />
+        Versi riwayat: {histVer}
+      </div>
+    </>
+  );
+}
+
 export default function CanvasWorkspace({ project, assets, initialPlacements, isAdmin = false }: Props) {
   const [placements, setPlacements] = useState<PlacementLike[]>(
     sortByZ(initialPlacements.map(toLike)),
@@ -982,6 +1283,31 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
         </div>
         </div>
 
+        {inspectorOpen && (
+          <aside className="flex flex-col gap-2 rounded-3xl border border-slate-800 bg-panel p-4 backdrop-blur-xl neon-border lg:hidden">
+            <InspectorPanel
+              placementsCount={placements.length}
+              selected={selected}
+              selectedAsset={selectedAsset}
+              trim={selectedAsset ? (trimCache[selectedAsset.id]?.trim ?? null) : null}
+              trimAspect={selectedAsset ? (trimCache[selectedAsset.id]?.aspect ?? null) : null}
+              pxPerCmVisual={pxPerCmVisual}
+              gridScale={scale}
+              histVer={histVer}
+              nudgeStep={nudgeStep}
+              onClose={() => setInspectorOpen(false)}
+              onUpdate={update}
+              onNudge={nudge}
+              onSetNudgeStep={setNudgeStep}
+              onChangeLayer={changeLayer}
+              onToggleFlip={toggleFlip}
+              onDuplicate={(id) => void duplicate(id)}
+              onRemove={(id) => void removePlacement(id)}
+              onResetScale={() => void resetScale()}
+            />
+          </aside>
+        )}
+
         {error && <div className="mx-auto mt-2 w-full rounded-lg bg-red-500/10 px-3 py-2 text-[11px] text-red-300">{error}</div>}
 
         <div className="mt-3 w-full">
@@ -1005,30 +1331,45 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
 
         {/* ---- Selected reference preview (BackgroundLayer) ---- */}
         <div className="rounded-2xl border border-white/10 bg-[#05050A]/80 p-3 backdrop-blur-xl">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col gap-3">
             {activeReference ? (
               <>
-                <div className="flex shrink-0 items-start gap-2">
-                  <figure className="flex flex-col items-center gap-1">
+                {activeReference.caption_text && (
+                  <p className="truncate text-xs font-semibold text-slate-100">
+                    {activeReference.caption_text}
+                  </p>
+                )}
+                <div
+                  className={
+                    isGeneratedBase && baseCanvasUrl
+                      ? "grid grid-cols-2 gap-3"
+                      : "flex justify-start"
+                  }
+                >
+                  <figure className="flex min-w-0 flex-col items-center gap-1">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={activeReference.thumbnail_url || activeReference.image_url}
                       alt={activeReference.caption_text || "Referensi aktif"}
                       title="Referensi asli — pembanding desain & warna"
-                      className="h-14 w-14 rounded-xl border border-white/10 bg-slate-950 object-cover"
+                      loading="lazy"
+                      decoding="async"
+                      className="h-20 w-full rounded-xl border border-white/10 bg-slate-950 object-cover"
                     />
                     <figcaption className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">
                       Referensi
                     </figcaption>
                   </figure>
                   {isGeneratedBase && baseCanvasUrl && (
-                    <figure className="flex flex-col items-center gap-1">
+                    <figure className="flex min-w-0 flex-col items-center gap-1">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={baseCanvasUrl}
                         alt="Base kanvas hasil generate"
                         title="Base kanvas hasil generate"
-                        className="h-14 w-14 rounded-xl border border-emerald-300/40 bg-slate-950 object-cover"
+                        loading="lazy"
+                        decoding="async"
+                        className="h-20 w-full rounded-xl border border-emerald-300/40 bg-slate-950 object-cover"
                       />
                       <figcaption className="text-[9px] font-semibold uppercase tracking-wider text-emerald-300/80">
                         Base
@@ -1036,52 +1377,48 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
                     </figure>
                   )}
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-xs font-semibold text-slate-100">
-                      {activeReference.caption_text || "Referensi aktif"}
-                    </p>
-                    <span className="rounded-full bg-gradient-to-r from-cyan-400/15 to-fuchsia-400/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 ring-1 ring-inset ring-cyan-300/25">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="whitespace-nowrap rounded-full bg-gradient-to-r from-cyan-400/15 to-fuchsia-400/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 ring-1 ring-inset ring-cyan-300/25">
                       {activeStyleLabel || "Referensi"}
                     </span>
                     {isGeneratedBase && (
-                      <span className="rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-100">
+                      <span className="whitespace-nowrap rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-100">
                         Base Generate
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
-                    {activeReference.category_slugs?.join(" · ") || activeReference.category_slug || (isGeneratedBase ? "BackgroundLayer · opacity 1.0" : "BackgroundLayer · opacity 0.6")}
-                  </p>
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <MetallicButton
+                      type="button"
+                      size="sm"
+                      onClick={() => setReferenceOpen(true)}
+                    >
+                      Ganti
+                    </MetallicButton>
+                    <MetallicButton
+                      type="button"
+                      size="sm"
+                      onClick={() => void clearSelectedReference()}
+                      className="text-red-200"
+                    >
+                      Hapus
+                    </MetallicButton>
+                    {syncableLighting && (
+                      <MetallicButton
+                        type="button"
+                        size="sm"
+                        onClick={() => pickLighting(syncableLighting)}
+                        title="Terapkan lighting_profile referensi ke preset Lighting & Mood"
+                      >
+                        Sinkron Cahaya
+                      </MetallicButton>
+                    )}
+                  </div>
                 </div>
-                <MetallicButton
-                  type="button"
-                  size="sm"
-                  onClick={() => setReferenceOpen(true)}
-                >
-                  Ganti
-                </MetallicButton>
-                <MetallicButton
-                  type="button"
-                  size="sm"
-                  onClick={() => void clearSelectedReference()}
-                  className="text-red-200"
-                >
-                  Hapus
-                </MetallicButton>
-                {syncableLighting && (
-                  <MetallicButton
-                    type="button"
-                    size="sm"
-                    onClick={() => pickLighting(syncableLighting)}
-                    title="Terapkan lighting_profile referensi ke preset Lighting & Mood"
-                  >
-                    Sinkron Cahaya
-                  </MetallicButton>
-                )}
               </>
             ) : (
-              <>
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-slate-500">Belum ada — pilih referensi di galeri. Penerapan berjalan 2 tahap otomatis.</span>
                 <MetallicButton
                   type="button"
@@ -1091,7 +1428,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
                 >
                   Pilih Referensi
                 </MetallicButton>
-              </>
+              </div>
             )}
           </div>
           {referenceError && (
@@ -1181,260 +1518,28 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
 
       {/* ---- kolom kanan: inspector ---- */}
       {inspectorOpen && (
-        <>
-          <div
-            aria-hidden="true"
-            onClick={() => setInspectorOpen(false)}
-            className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] lg:hidden"
+        <aside className="hidden flex-col gap-3 rounded-3xl border border-slate-800 bg-panel backdrop-blur-xl p-5 neon-border lg:flex">
+          <InspectorPanel
+            placementsCount={placements.length}
+            selected={selected}
+            selectedAsset={selectedAsset}
+            trim={selectedAsset ? (trimCache[selectedAsset.id]?.trim ?? null) : null}
+            trimAspect={selectedAsset ? (trimCache[selectedAsset.id]?.aspect ?? null) : null}
+            pxPerCmVisual={pxPerCmVisual}
+            gridScale={scale}
+            histVer={histVer}
+            nudgeStep={nudgeStep}
+            onClose={() => setInspectorOpen(false)}
+            onUpdate={update}
+            onNudge={nudge}
+            onSetNudgeStep={setNudgeStep}
+            onChangeLayer={changeLayer}
+            onToggleFlip={toggleFlip}
+            onDuplicate={(id) => void duplicate(id)}
+            onRemove={(id) => void removePlacement(id)}
+            onResetScale={() => void resetScale()}
           />
-          <aside className="flex flex-col gap-3 rounded-3xl border border-slate-800 bg-panel backdrop-blur-xl p-5 neon-border max-lg:fixed! max-lg:inset-y-0 max-lg:right-0 max-lg:z-50 max-lg:w-[86vw] max-lg:max-w-xs max-lg:overflow-y-auto max-lg:rounded-l-3xl max-lg:rounded-r-none">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-[11px] uppercase tracking-widest text-slate-400">Inspector</h2>
-          <span className="font-mono text-[10px] text-slate-500">
-            {placements.length} item · {selected ? `z${selected.z_index}` : "—"}
-          </span>
-          <MetallicButton
-            type="button"
-            size="icon"
-            onClick={() => setInspectorOpen(false)}
-            aria-label="Tutup Inspektor"
-          >
-            ✕
-          </MetallicButton>
-        </div>
-
-        {!selected && (
-          <p className="text-xs leading-relaxed text-slate-400">
-            Pilih item di kanvas untuk mengubah posisi presisi, rotasi, layer, dan kunci.
-            <br />
-            <span className="text-slate-500">
-              Shortcut: Arrow = 1px · Alt+Arrow = 2px · Shift+Arrow = 10px · Esc = batal pilih.
-            </span>
-          </p>
-        )}
-
-        {selected && (
-          <>
-            <div>
-              <p className="truncate text-sm font-medium text-slate-100">
-                {selectedAsset?.name ?? "Aset"}
-              </p>
-              <p className="font-mono text-[11px] text-slate-500">
-                {fmt(selectedAsset?.dim_length_cm)} × {fmt(selectedAsset?.dim_width_cm)} ×{" "}
-                {fmt(selectedAsset?.dim_height_cm)} cm · {(selected.scale_ratio * 100).toFixed(0)}%
-              </p>
-            </div>
-
-            {(() => {
-              if (!selectedAsset) return null;
-              const cal = trimCache[selectedAsset.id];
-              const t = trueNodeSize(
-                {
-                  dim_length_cm: selectedAsset.dim_length_cm,
-                  dim_width_cm: selectedAsset.dim_width_cm,
-                  dim_height_cm: selectedAsset.dim_height_cm,
-                },
-                pxPerCmVisual,
-                cal?.trim ?? null,
-                cal?.aspect ?? null,
-              );
-              const pct = selected.width_px / Math.max(1, t.width);
-              const outOfBand = pct < SCALE_LOCK_MIN || pct > SCALE_LOCK_MAX;
-              const visHcm = (selected.height_px * (cal?.trim?.hRatio ?? 1)) / Math.max(0.05, pxPerCmVisual);
-              return (
-                <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3">
-                  <p className="font-mono text-[11px] text-slate-400">
-                    Visual sejati: {Math.round(t.width)}×{Math.round(t.height)} px ·{" "}
-                    {visHcm.toFixed(0)} cm tinggi terlihat · {(pct * 100).toFixed(0)}%
-                  </p>
-                  {outOfBand && (
-                    <p className="mt-1.5 rounded-xl border border-amber-300/25 bg-amber-400/10 px-2.5 py-1.5 text-[10px] font-semibold leading-relaxed text-amber-100">
-                      Di luar skala riil ({(pct * 100).toFixed(0)}% — toleransi 85%–115%)
-                    </p>
-                  )}
-                  <MetallicButton
-                    type="button"
-                    size="sm"
-                    disabled={selected.is_locked}
-                    onClick={() => void resetScale()}
-                    className="mt-2 w-full"
-                  >
-                    Reset Skala Asli (100%)
-                  </MetallicButton>
-                </div>
-              );
-            })()}
-
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  ["X (px)", "pos_x_px"],
-                  ["Y (px)", "pos_y_px"],
-                  ["Width (px)", "width_px"],
-                  ["Height (px)", "height_px"],
-                  ["Scale", "scale_ratio"],
-                  ["Rotation (°)", "rotation_deg"],
-                ] as const
-              ).map(([label, key]) => (
-                <label key={key} className="flex flex-col gap-1">
-                  <span className="text-[11px] uppercase tracking-wide text-slate-300">{label}</span>
-                  <input
-                    type="number"
-                    step={key === "scale_ratio" ? 0.01 : 1}
-                    disabled={selected.is_locked}
-                    value={round2(selected[key])}
-                    onChange={(e) => {
-                      const value = Number(e.target.value);
-                      if (Number.isNaN(value)) return;
-                      update(selected.id, { [key]: value } as Partial<PlacementLike>, { history: true });
-                    }}
-                    className="rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-600 disabled:opacity-50 transition"
-                  />
-                </label>
-              ))}
-            </div>
-
-            <div className="mt-1">
-              <p className="mb-1 text-[10px] uppercase tracking-wider text-slate-400">
-                Micro-nudge
-              </p>
-              <div className="flex items-center gap-2">
-                <div className="grid grid-cols-3 gap-1">
-                  {NUDGE_STEPS.map((step) => (
-                    <MetallicButton
-                      key={step}
-                      type="button"
-                      size="sm"
-                      onClick={() => setNudgeStep(step)}
-                      aria-pressed={nudgeStep === step}
-                      paused={nudgeStep !== step}
-                      className={nudgeStep === step ? undefined : "opacity-60"}
-                    >
-                      {step}px
-                    </MetallicButton>
-                  ))}
-                  <MetallicButton
-                    type="button"
-                    size="icon"
-                    disabled={selected.is_locked}
-                    onClick={() => nudge(0, -1, nudgeStep)}
-                    className="col-start-2"
-                    aria-label="Geser ke atas"
-                  >
-                    ↑
-                  </MetallicButton>
-                  <MetallicButton
-                    type="button"
-                    size="icon"
-                    disabled={selected.is_locked}
-                    onClick={() => nudge(-1, 0, nudgeStep)}
-                    aria-label="Geser ke kiri"
-                  >
-                    ←
-                  </MetallicButton>
-                  <MetallicButton
-                    type="button"
-                    size="icon"
-                    disabled={selected.is_locked}
-                    onClick={() => nudge(0, 1, nudgeStep)}
-                    aria-label="Geser ke bawah"
-                  >
-                    ↓
-                  </MetallicButton>
-                  <MetallicButton
-                    type="button"
-                    size="icon"
-                    disabled={selected.is_locked}
-                    onClick={() => nudge(1, 0, nudgeStep)}
-                    aria-label="Geser ke kanan"
-                  >
-                    →
-                  </MetallicButton>
-                </div>
-                <p className="text-[10px] leading-tight text-slate-500">
-                  step {nudgeStep}px
-                  <br />
-                  {selected.pos_x_px.toFixed(1)}, {selected.pos_y_px.toFixed(1)}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <MetallicButton
-                type="button"
-                size="sm"
-                disabled={selected.is_locked}
-                onClick={() => changeLayer("front")}
-              >
-                Bring to Front
-              </MetallicButton>
-              <MetallicButton
-                type="button"
-                size="sm"
-                disabled={selected.is_locked}
-                onClick={() => changeLayer("forward")}
-              >
-                Bring Forward
-              </MetallicButton>
-              <MetallicButton
-                type="button"
-                size="sm"
-                disabled={selected.is_locked}
-                onClick={() => changeLayer("backward")}
-              >
-                Send Backward
-              </MetallicButton>
-              <MetallicButton
-                type="button"
-                size="sm"
-                disabled={selected.is_locked}
-                onClick={() => changeLayer("back")}
-              >
-                Send to Back
-              </MetallicButton>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <MetallicButton
-                type="button"
-                size="sm"
-                disabled={selected.is_locked}
-                onClick={toggleFlip}
-              >
-                {selected.flip_x ? "Unflip" : "Flip Horizontal"}
-              </MetallicButton>
-              <MetallicButton
-                type="button"
-                size="sm"
-                onClick={() => update(selected.id, { is_locked: !selected.is_locked }, { history: true })}
-                aria-pressed={selected.is_locked}
-              >
-                {selected.is_locked ? "🔒 Terkunci" : "Lock Position"}
-              </MetallicButton>
-              <MetallicButton type="button" size="sm" onClick={() => void duplicate(selected.id)}>
-                Duplikat
-              </MetallicButton>
-              <MetallicButton
-                type="button"
-                size="sm"
-                disabled={selected.is_locked}
-                onClick={() => void removePlacement(selected.id)}
-                className="text-red-200"
-              >
-                Hapus
-              </MetallicButton>
-            </div>
-          </>
-        )}
-
-        <div className="mt-auto border-t border-slate-800 pt-3 text-[10px] leading-relaxed text-slate-500">
-          Stage virtual {STAGE_W}×{STAGE_H}px · skala {scale.toFixed(2)} px/cm · grid minor{" "}
-          {MINOR_GRID_CM}cm
-          <br />
-          Versi riwayat: {histVer}
-        </div>
-          </aside>
-        </>
+        </aside>
       )}
 
       {/* ---- modal preview 3 peta ---- */}
