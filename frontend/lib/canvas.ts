@@ -85,6 +85,33 @@ export function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
+export type FitRect = { x: number; y: number; width: number; height: number };
+
+/** Muat gambar ke dalam kotak secara `contain`: jaga aspek, pusatkan (letterbox).
+ *
+ * Dipakai agar base kanvas hasil generate (umumnya 16:9) tidak ter-stretch
+ * saat digambar di area booth (mis. 860x728). Dimensi gambar tidak valid
+ * (<= 0) fallback aman ke seluruh kotak — perilaku persis seperti sebelumnya.
+ */
+export function containRect(
+  imgW: number,
+  imgH: number,
+  box: FitRect,
+): FitRect {
+  if (!Number.isFinite(imgW) || !Number.isFinite(imgH) || imgW <= 0 || imgH <= 0) {
+    return { ...box };
+  }
+  const scale = Math.min(box.width / imgW, box.height / imgH);
+  const width = imgW * scale;
+  const height = imgH * scale;
+  return {
+    x: box.x + (box.width - width) / 2,
+    y: box.y + (box.height - height) / 2,
+    width,
+    height,
+  };
+}
+
 /** Urutan layer: z_index menaik (yang paling atas digambar terakhir). */
 export function sortByZ<T extends { z_index: number }>(items: T[]): T[] {
   return [...items].sort((a, b) => a.z_index - b.z_index);

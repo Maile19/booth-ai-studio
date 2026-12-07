@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { renormalizeZ, reorderLayer, sortByZ } from "./canvas";
+import { containRect, renormalizeZ, reorderLayer, sortByZ } from "./canvas";
 
 type Item = {
   id: string;
@@ -130,6 +130,50 @@ describe("reorderLayer", () => {
     const single: Item[] = [{ id: "ONLY", z_index: 5 }];
     for (const action of ["front", "forward", "backward", "back"] as const) {
       expect(reorderLayer(single, "ONLY", action)).toEqual([{ id: "ONLY", z_index: 5 }]);
+    }
+  });
+});
+
+describe("containRect", () => {
+  const box = { x: 82, y: 20, width: 860, height: 728 };
+
+  it("landscape 16:9 memenuhi lebar kotak dan terpusat vertikal (letterbox atas-bawah)", () => {
+    const fit = containRect(1792, 1024, box);
+    expect(fit.width).toBeCloseTo(860, 6);
+    expect(fit.height).toBeCloseTo(860 * (1024 / 1792), 6);
+    expect(fit.x).toBeCloseTo(82, 6);
+    expect(fit.y).toBeCloseTo(20 + (728 - fit.height) / 2, 6);
+    // Aspek gambar utuh (tidak ter-stretch).
+    expect(fit.width / fit.height).toBeCloseTo(1792 / 1024, 9);
+  });
+
+  it("portrait memenuhi tinggi kotak dan terpusat horizontal (pillarbox kiri-kanan)", () => {
+    const fit = containRect(768, 1024, box);
+    expect(fit.height).toBeCloseTo(728, 6);
+    expect(fit.width).toBeCloseTo(728 * (768 / 1024), 6);
+    expect(fit.x).toBeCloseTo(82 + (860 - fit.width) / 2, 6);
+    expect(fit.y).toBeCloseTo(20, 6);
+    expect(fit.width / fit.height).toBeCloseTo(768 / 1024, 9);
+  });
+
+  it("square memakai sisi terpendek kotak dan terpusat di kedua sumbu", () => {
+    const fit = containRect(1024, 1024, box);
+    expect(fit.width).toBeCloseTo(728, 6);
+    expect(fit.height).toBeCloseTo(728, 6);
+    expect(fit.x).toBeCloseTo(82 + (860 - 728) / 2, 6);
+    expect(fit.y).toBeCloseTo(20, 6);
+  });
+
+  it("dimensi tidak valid (nol/negatif/NaN) fallback aman ke seluruh kotak", () => {
+    for (const [w, h] of [
+      [0, 1024],
+      [1024, 0],
+      [-50, 100],
+      [100, -1],
+      [Number.NaN, 1024],
+      [1024, Number.NaN],
+    ]) {
+      expect(containRect(w, h, box)).toEqual(box);
     }
   });
 });

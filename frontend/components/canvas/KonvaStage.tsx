@@ -16,6 +16,7 @@ import {
   STAGE_W,
   boothRect,
   clamp,
+  containRect,
   pxPerCm,
   openSidesOf,
   sortByZ,
@@ -248,17 +249,25 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
         {/* lantai booth */}
         <Rect x={box.x} y={box.y} width={box.width} height={box.height} fill={palette.floor} />
 
-        {/* Base Referensi Gambar pada BackgroundLayer */}
-        {refImageNode && (
-          <KonvaImage
-            x={box.x}
-            y={box.y}
-            width={box.width}
-            height={box.height}
-            image={refImageNode}
-            opacity={isGeneratedBase ? 1.0 : 0.6}
-          />
-        )}
+        {/* Base Referensi Gambar pada BackgroundLayer (contain: jaga aspek, letterbox) */}
+        {refImageNode &&
+          (() => {
+            const fit = containRect(
+              refImageNode.naturalWidth,
+              refImageNode.naturalHeight,
+              box,
+            );
+            return (
+              <KonvaImage
+                x={fit.x}
+                y={fit.y}
+                width={fit.width}
+                height={fit.height}
+                image={refImageNode}
+                opacity={isGeneratedBase ? 1.0 : 0.6}
+              />
+            );
+          })()}
 
         <Rect
           x={box.x}

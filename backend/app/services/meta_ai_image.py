@@ -9,16 +9,29 @@ sequential via `POST {META_AI_BASE_URL}/images/edits`:
     sinkron dimensi + tipe bukaan proyek; output dipersist ke storage proyek
     via `get_storage().save()`.
 
+Parameter `/images/edits` terverifikasi (Phase 1, live check): `model`,
+`prompt`, `output_format="png"`, `size="1792x1024"`. `tool_enablement`
+sengaja TIDAK dikirim (bentuk multipart tak berdokumen/efek tak
+terverifikasi). Prompt ringkas natural (~410 char/tahap): tanpa injeksi
+mentah blueprint/caption hasil panen, tanpa sufiks `Negative:`, tanpa
+token `@Image` — Tahap 2 merujuk "the first/second image" secara posisional.
+
 Aturan keras:
   * `MODEL_API_KEY` tidak pernah dilog/dicetak; semua pesan error di-redact.
   * Referensi `.webp` dinormalisasi ke PNG via Pillow sebelum dikirim; output
-    Tahap 1 dinormalisasi ulang sebelum masuk Tahap 2.
+    Tahap 1 dinormalisasi ulang sebelum masuk Tahap 2. Output API yang masih
+    WEBP/JPEG dinormalisasi ke PNG asli (magic-byte) agar tidak terjadi
+    re-encode lossy ganda dan file `.png` selalu berisi PNG betulan.
   * Respons `b64_json` maupun signed `url` SELALU diunduh/decode lalu
     disimpan ke storage lokal proyek — URL signed tidak pernah disimpan utuh
     agar kanvas tidak kedaluwarsa.
   * Tahap 2 mengirim DUA gambar (`image` berulang: referensi asli + hasil
     Tahap 1). Bila multi-image ditolak instan (400/422), coba ulang sekali
     dengan kanvas panel ganda single-image (tetap image-conditioned).
+  * Similarity gate: bila output Tahap 2 berkorelasi histogram sangat rendah
+    terhadap referensi asli (`hist_corr() < 0.20`, indikasi halusinasi acak)
+    DAN sisa budget waktu aman, Tahap 2 diulang SEKALI dengan timeout
+    per-request eksplisit; output dengan skor tertinggi yang disimpan.
   * Fallback `/images/generations` hanya untuk error endpoint/media yang tidak
     didukung (404/405/415/422), per tahap — dan SELALU dilaporkan via
     `used_text_fallback` (tidak boleh silent). Error auth (401/403) dan
@@ -32,6 +45,7 @@ import base64
 import binascii
 import io
 import logging
+import math
 import time
 import uuid
 from dataclasses import dataclass
@@ -55,6 +69,18 @@ MAX_REFERENCE_SIDE_PX = 1536
 # Batas unduhan hasil generate / signed URL (25 MB, selaras Nginx).
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
 
+# Parameter /images/edits terverifikasi Phase 1 (live check 200 + magic PNG).
+# `size` mengunci aspek output (ar 1.75 = aspek referensi), bukan piksel eksak.
+EDITS_OUTPUT_FORMAT = "png"
+EDITS_SIZE = "1792x1024"
+# Similarity gate Tahap 2: retry SEKALI bila skor di bawah ambang DAN
+# elapsed < total - 55 (default 150 -> < 95s), agar retry selalu punya
+# jendela >= 45s. Ambang 0.20 memisahkan bersih output halusinasi
+# (forensik: -0.28..+0.01) dari output baik (>= +0.39, probe >= +0.75).
+SIMILARITY_RETRY_THRESHOLD = 0.20
+RETRY_HEADROOM_SECONDS = 55.0  # elapsed maksimum = total - headroom ini
+RETRY_SAFETY_MARGIN_SECONDS = 10.0  # cadangan persist/overhead pasca-retry
+
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _JPEG_MAGIC = b"\xff\xd8\xff"
 _WEBP_MAGIC = b"RIFF"
@@ -62,12 +88,12 @@ _WEBP_MAGIC = b"RIFF"
 # Status yang memicu SATU KALI fallback edits -> generations.
 _FALLBACK_STATUSES = {404, 405, 415, 422}
 
-# Deskripsi spasial sisi terbuka vs berdinding per tipe bukaan booth.
+# Fragmen spasial ringkas sisi terbuka per tipe bukaan booth (prompt Tahap 2).
 BOOTH_TYPE_SPATIAL: dict[str, str] = {
-    "inline": "Inline booth type: open on the FRONT side only; left, right, and back sides are walled",
-    "corner": "Corner booth type: open on the FRONT and ONE SIDE; the other side and back are walled",
-    "peninsula": "Peninsula booth type: open on the FRONT and BOTH SIDES; only the back side is walled",
-    "island": "Island booth type: open on ALL FOUR sides with no perimeter walls; freestanding structure only",
+    "inline": "open on the front side only",
+    "corner": "open on the front and one side",
+    "peninsula": "open on the front and both sides",
+    "island": "open on all four sides",
 }
 
 
@@ -224,24 +250,26 @@ async def load_reference_bytes(image_url: str | None) -> bytes | None:
     return None
 
 
-def _style_line(
+def _style_suffix(
     *,
-    caption: str | None = None,
     category_slug: str | None = None,
     primary_style_slug: str | None = None,
-    prompt_blueprint: str | None = None,
-    lighting_profile: str | None = None,
 ) -> str:
-    """Fragmen DNA gaya referensi yang dipakai bersama kedua prompt tahap."""
-    style_bits = [bit for bit in (primary_style_slug, category_slug) if bit]
-    line = f"Reference style cues: {', '.join(style_bits)}. " if style_bits else ""
-    if caption:
-        line += f"Reference caption: {caption.strip()[:300]}. "
-    if prompt_blueprint:
-        line += f"Reference visual blueprint: {prompt_blueprint.strip()[:600]}. "
-    if lighting_profile:
-        line += f"Reference lighting ambiance: {lighting_profile.strip()[:200]}. "
-    return line
+    """Sufiks gaya ringkas: satu nama style terdedup, natural ("eco wood").
+
+    Caption/blueprint/lighting mentah hasil panen SENGAJA tidak dipakai:
+    forensik membuktikan ketiganya mengotori prompt (kontradiksi island vs
+    inline, counter dihapus vs dipertahankan). Otoritas visual = piksel
+    referensi asli; sufiks ini hanya penanda gaya ringan.
+    """
+    seen: list[str] = []
+    for bit in (primary_style_slug, category_slug):
+        cleaned = (bit or "").strip().lower().replace("_", " ")
+        if cleaned and cleaned not in seen:
+            seen.append(cleaned)
+    if not seen:
+        return ""
+    return f" Style reference: {seen[0]}."
 
 
 def build_pass1_cleanup_prompt(
@@ -252,34 +280,24 @@ def build_pass1_cleanup_prompt(
     prompt_blueprint: str | None = None,
     lighting_profile: str | None = None,
 ) -> str:
-    """Prompt Tahap 1: hapus isi DI TEMPAT, kunci sudut kamera asli (tanpa dimensi)."""
-    style_line = _style_line(
-        caption=caption,
+    """Prompt Tahap 1: hapus isi DI TEMPAT, kunci sudut kamera asli (tanpa dimensi).
+
+    Ringkas natural (~410 char). `caption`/`prompt_blueprint`/
+    `lighting_profile` diterima demi kompatibilitas pemanggil tetapi
+    SENGAJA diabaikan (lihat `_style_suffix`).
+    """
+    style = _style_suffix(
         category_slug=category_slug,
         primary_style_slug=primary_style_slug,
-        prompt_blueprint=prompt_blueprint,
-        lighting_profile=lighting_profile,
     )
     return (
-        "Edit the attached exhibition booth photo IN PLACE. Remove 100% of movable "
-        "interior items: tables, chairs, counters, display products and merchandise, "
-        "racks, brochures, loose screens, props, people, staff and visitors, and ALL "
-        "third-party logos and text. Reconstruct the emptied areas plausibly. "
-        "COLOR & MATERIAL LOCK: preserve the EXACT original colors (hex-faithful "
-        "brand/booth palette, no recoloring, no hue shift, no saturation change), "
-        "surface materials (wood grain, matte/glossy panels, metal trusses, LED "
-        "strips, fabric, glass), wall shapes, floor pattern, and lighting "
-        "direction, intensity and temperature. DO NOT redesign, restyle, or "
-        "redecorate anything. "
-        "STRICTLY LOCK the exact original camera angle, perspective, viewpoint, "
-        "structural geometry, wall/floor/ceiling layout, materials, colors, and "
-        "lighting — DO NOT rotate, reframe, or re-project the view in any way. "
-        f"{style_line}"
-        "Output a clean, empty booth in the IDENTICAL viewpoint as the input. "
-        "Photorealistic, no text, no watermark. "
-        "Negative: furniture, people, logos, text, recolored surfaces, changed "
-        "materials, changed lighting, changed camera angle, reframed composition, "
-        "new walls, new openings, collage."
+        "Edit the attached exhibition booth photo in place. Keep its exact "
+        "camera angle, colors, materials and lighting. Remove all people, "
+        "tables, chairs, counters, products, props and clutter, and replace "
+        "every logo, brand name, letter, sign and text with clean blank wall, "
+        "fascia or panel material matching its surroundings. Output a clean "
+        "empty booth in the identical viewpoint. Photorealistic, no text, "
+        f"no watermark.{style}"
     )
 
 
@@ -298,59 +316,45 @@ def build_pass2_frontview_prompt(
 ) -> str:
     """Prompt Tahap 2: re-proyeksi ke elevasi depan + spek proyek, referensi ganda.
 
-    `layout="multi"`: dua part gambar (@Image1 referensi asli = otoritas
-    warna/material/arsitektur, @Image2 struktur bersih Tahap 1).
-    `layout="dual_panel"`: satu gambar panel ganda (LEFT referensi asli,
-    RIGHT struktur bersih); model wajib output SATU elevasi depan saja.
+    Ringkas natural (~410 char). `layout="multi"`: dua part gambar (gambar
+    pertama = referensi asli, otoritas warna/material/arsitektur; gambar
+    kedua = struktur bersih Tahap 1). `layout="dual_panel"`: satu gambar
+    panel ganda (LEFT referensi asli, RIGHT struktur bersih); model wajib
+    output SATU elevasi depan saja. `caption`/`prompt_blueprint`/
+    `lighting_profile` SENGAJA diabaikan (lihat `_style_suffix`).
     """
-    style_line = _style_line(
-        caption=caption,
+    style = _style_suffix(
         category_slug=category_slug,
         primary_style_slug=primary_style_slug,
-        prompt_blueprint=prompt_blueprint,
-        lighting_profile=lighting_profile,
     )
     spatial = BOOTH_TYPE_SPATIAL.get(
         (booth_type or "").strip().lower(),
         BOOTH_TYPE_SPATIAL["inline"],
     )
+    specs = (
+        f"{int(booth_width_cm)}cm wide x {int(booth_length_cm)}cm "
+        f"deep x {int(booth_height_cm)}cm high, {spatial}"
+    )
+    tail = (
+        " Empty floor, blank brandless signage. Photorealistic, no text, "
+        f"no watermark.{style}"
+    )
     if layout == "dual_panel":
-        intro = (
-            "The attached image contains TWO side-by-side panels. LEFT panel = "
-            "ORIGINAL REFERENCE booth (absolute authority for colors, materials, "
-            "lighting, header/fascia silhouette, architectural motifs). RIGHT panel = "
-            "the SAME booth already emptied (clean structure to re-project). "
-            "Re-project the RIGHT panel into a straight-on, eye-level, centered "
-            "front elevation view ONLY (orthographic straight-on front elevation, "
-            "flat horizontal floor baseline, vertical walls parallel to frame "
-            "edges). Output ONLY the single front elevation — never the two panels. "
+        return (
+            "The attached image contains two side-by-side panels. The LEFT "
+            "panel is the original booth and the exact authority for its "
+            "colors, materials, lighting and fascia design. The RIGHT panel "
+            "is the same booth already emptied. Re-project the RIGHT panel "
+            "into one straight-on eye-level front elevation: "
+            f"{specs}. Output only the single front elevation, never the "
+            f"two panels.{tail}"
         )
-        negative_extra = "diptych, two panels, side-by-side layout, "
-    else:
-        intro = (
-            "You receive TWO reference images. @Image1 = ORIGINAL REFERENCE booth "
-            "(absolute authority for colors, materials, lighting, header/fascia "
-            "silhouette, architectural motifs). @Image2 = the SAME booth already "
-            "emptied (clean structure to re-project). "
-            "Re-project @Image2 into a straight-on, eye-level, centered front "
-            "elevation view ONLY (orthographic straight-on front elevation, flat "
-            "horizontal floor baseline, vertical walls parallel to frame edges). "
-        )
-        negative_extra = ""
     return (
-        f"{intro}"
-        "Anchor EVERY color zone, material finish, header/fascia silhouette, and "
-        "architectural motif to the ORIGINAL REFERENCE — match its exact palette "
-        "and finishes, do not invent new ones. "
-        f"{style_line}"
-        f"Project specifications: {int(booth_width_cm)}cm wide x {int(booth_length_cm)}cm "
-        f"deep x {int(booth_height_cm)}cm high. {spatial}. "
-        "Proportions balanced to those dimensions. Photorealistic architectural "
-        "visualization, clean background, no text, no watermark. "
-        "Negative: interior items, furniture, logos, text, people, wrong colors, "
-        "redesigned fascia, missing architectural motif from the original "
-        f"reference, {negative_extra}isometric view, perspective angle, side view, "
-        "collage."
+        "You receive two images. The first image is the original booth and "
+        "the exact authority for its colors, materials, lighting and fascia "
+        "design. The second image is the same booth already emptied. "
+        "Re-project the second image into one straight-on eye-level front "
+        f"elevation: {specs}.{tail}"
     )
 
 
@@ -398,6 +402,96 @@ def build_dual_panel(
     buffer = io.BytesIO()
     canvas.save(buffer, format="PNG", optimize=True)
     return buffer.getvalue()
+
+
+def image_magic_kind(data: bytes) -> str:
+    """Kembalikan "png" | "jpeg" | "webp" berdasar magic bytes; "unknown" bila asing."""
+    if data.startswith(_PNG_MAGIC):
+        return "png"
+    if data.startswith(_JPEG_MAGIC):
+        return "jpeg"
+    if data.startswith(_WEBP_MAGIC) and data[8:12] == b"WEBP":
+        return "webp"
+    return "unknown"
+
+
+def ensure_png_bytes(data: bytes) -> bytes:
+    """Pastikan bytes output API adalah PNG asli.
+
+    PNG dikembalikan apa adanya (tanpa re-encode). WEBP/JPEG dikonversi ke
+    PNG via Pillow agar file `.png` tidak pernah berisi bytes lossy dan
+    rantai Tahap 1 -> Tahap 2 tidak menumpuk kompresi lossy. Raise
+    `MetaAIError` bila bukan gambar valid.
+    """
+    kind = image_magic_kind(data)
+    if kind == "png":
+        return data
+    if kind not in {"jpeg", "webp"}:
+        raise MetaAIError("payload gambar tidak valid (header PNG/JPEG/WEBP tidak ditemukan)")
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            img.load()
+            converted = img.convert("RGB")
+            buffer = io.BytesIO()
+            converted.save(buffer, format="PNG", optimize=True)
+            return buffer.getvalue()
+    except Exception as exc:  # noqa: BLE001 - bytes arbitrer dari API
+        raise MetaAIError(f"konversi output ke PNG gagal: {exc.__class__.__name__}") from exc
+
+
+def hist_corr(reference_png: bytes, candidate_png: bytes) -> float:
+    """Korelasi histogram RGB [-1..1] antara referensi dan kandidat.
+
+    Fungsi murni untuk similarity gate Tahap 2 (cepat, ~ms). Gambar
+    di-downscale ke 64x64 agar skor stabil terhadap perbedaan resolusi.
+    Mengembalikan 0.0 (fail-closed -> memicu retry berbatas) bila salah
+    satu bytes bukan gambar valid.
+    """
+    try:
+        with Image.open(io.BytesIO(reference_png)) as ref_img, Image.open(
+            io.BytesIO(candidate_png)
+        ) as cand_img:
+            ref_img.load()
+            cand_img.load()
+            hist_ref = ref_img.convert("RGB").resize((64, 64)).histogram()
+            hist_cand = cand_img.convert("RGB").resize((64, 64)).histogram()
+    except Exception:  # noqa: BLE001 - skor 0.0 = kandidat dianggap drift
+        return 0.0
+    mean_ref = sum(hist_ref) / len(hist_ref)
+    mean_cand = sum(hist_cand) / len(hist_cand)
+    numerator = sum(
+        (x - mean_ref) * (y - mean_cand) for x, y in zip(hist_ref, hist_cand)
+    )
+    denominator = math.sqrt(
+        sum((x - mean_ref) ** 2 for x in hist_ref)
+        * sum((y - mean_cand) ** 2 for y in hist_cand)
+    )
+    if not denominator:
+        return 0.0
+    return max(-1.0, min(1.0, numerator / denominator))
+
+
+def compute_retry_timeout(elapsed_seconds: float, total_seconds: float) -> float | None:
+    """Hitung timeout retry Tahap 2, atau None bila sisa budget tak aman.
+
+    Retry hanya diizinkan bila `elapsed < total - 55` (default total 150s
+    -> elapsed < 95s) sehingga jendela retry selalu >= 45s. Timeout retry
+    = `min(75, total - elapsed - 10)` (margin 10s untuk persist/overhead),
+    sehingga total wall-clock selalu < total < 180s Nginx. Fungsi murni.
+    """
+    try:
+        elapsed = float(elapsed_seconds)
+        total = float(total_seconds)
+    except (TypeError, ValueError):
+        return None
+    if elapsed < 0 or total <= 0:
+        return None
+    if elapsed >= total - RETRY_HEADROOM_SECONDS:
+        return None
+    retry_timeout = min(75.0, total - elapsed - RETRY_SAFETY_MARGIN_SECONDS)
+    if retry_timeout < 5.0:
+        return None
+    return retry_timeout
 
 
 def _first_data_item(body: Any) -> dict[str, Any] | None:
@@ -485,18 +579,33 @@ async def _post_edits(
     model: str,
     prompt: str,
     images: list[tuple[str, bytes]],
+    request_timeout: float | None = None,
 ) -> httpx.Response:
     """POST multipart /images/edits; part `image` diulang per gambar referensi.
 
     Konvensi OpenAI-compatible multi-image: `[("image", png1), ("image", png2)]`.
-    Urutan part = urutan @Image1/@Image2 di prompt.
+    Urutan part = urutan gambar pertama/kedua di prompt. Field
+    `output_format`/`size` terverifikasi Phase 1 (200 + magic PNG asli).
+    `request_timeout` (None = default client) = override total-detik untuk
+    SATU request ini — dipakai retry similarity gate agar budget 150s ketat.
     """
     files = [("image", (name, data, "image/png")) for name, data in images]
+    extra: dict[str, Any] = {}
+    if request_timeout is not None:
+        extra["timeout"] = httpx.Timeout(
+            connect=10.0, read=request_timeout, write=60.0, pool=10.0
+        )
     return await client.post(
         f"{base_url}/images/edits",
         headers={"Authorization": f"Bearer {api_key}"},
-        data={"model": model, "prompt": prompt},
+        data={
+            "model": model,
+            "prompt": prompt,
+            "output_format": EDITS_OUTPUT_FORMAT,
+            "size": EDITS_SIZE,
+        },
         files=files,
+        **extra,
     )
 
 
@@ -508,6 +617,12 @@ async def _post_generations(
     model: str,
     prompt: str,
 ) -> httpx.Response:
+    """POST JSON /images/generations (fallback darurat; body minimal model+prompt).
+
+    `output_format`/`size` SENGAJA tidak dikirim di sini: keduanya hanya
+    terverifikasi pada `/images/edits`, dan jalur fallback tidak boleh
+    mengambil risiko 400 akibat field tak terverifikasi.
+    """
     return await client.post(
         f"{base_url}/images/generations",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
@@ -547,26 +662,32 @@ async def _run_single_pass(
     pass_no: int,
     project_id: str,
     dual_panel_retry: tuple[bytes, bytes, str] | None = None,
+    request_timeout: float | None = None,
 ) -> tuple[bytes, str, bool]:
     """Jalankan SATU tahap edits (multipart) + fallback generations + ekstrak bytes.
 
     `dual_panel_retry=(ref_png, pass1_png, panel_prompt)`: bila request
     multi-image ditolak instan (400/422), susun panel ganda dan coba ulang
     sekali sebagai single-image (tetap image-conditioned, BUKAN text-only).
+    `request_timeout`: override timeout per-request (retry similarity gate).
 
     Mengembalikan (png_bytes_terverifikasi, kind, used_text_fallback).
     Semua kegagalan raise `MetaAIError` bertag `pass_no`.
     """
     label = f"Tahap {pass_no}"
+    attempt = "retry" if request_timeout is not None else "utama"
+    started = time.perf_counter()
     try:
         resp = await _post_edits(
             client=client, base_url=base_url, api_key=api_key,
             model=model, prompt=prompt, images=images,
+            request_timeout=request_timeout,
         )
     except (httpx.TimeoutException, httpx.HTTPError) as exc:
         raise MetaAIError(
             f"/images/edits gagal ({exc.__class__.__name__})", pass_no=pass_no
         ) from exc
+    first_status = resp.status_code
     if dual_panel_retry is not None and resp.status_code in _MULTI_UNSUPPORTED_STATUSES:
         ref_png, pass1_png, panel_prompt = dual_panel_retry
         logger.warning(
@@ -583,6 +704,7 @@ async def _run_single_pass(
                 client=client, base_url=base_url, api_key=api_key,
                 model=model, prompt=panel_prompt,
                 images=[("dual_panel.png", panel_png)],
+                request_timeout=request_timeout,
             )
         except (httpx.TimeoutException, httpx.HTTPError) as exc:
             raise MetaAIError(
@@ -614,11 +736,21 @@ async def _run_single_pass(
     except MetaAIError as exc:
         exc.pass_no = pass_no
         raise
+    try:
+        png_bytes = ensure_png_bytes(image_bytes)
+    except MetaAIError as exc:
+        exc.pass_no = pass_no
+        raise
+    latency_s = time.perf_counter() - started
+    server_size = body.get("size") if isinstance(body, dict) else None
     logger.info(
-        "Meta AI %s ok | project=%s | kind=%s | %d bytes | text_fallback=%s",
-        label, project_id, kind, len(image_bytes), used_text_fallback,
+        "Meta AI %s ok (%s) | project=%s | http=%s | kind=%s | format=%s | "
+        "server_size=%s | %d bytes | %.1fs | text_fallback=%s",
+        label, attempt, project_id, first_status, kind,
+        image_magic_kind(image_bytes), server_size, len(png_bytes),
+        latency_s, used_text_fallback,
     )
-    return image_bytes, kind, used_text_fallback
+    return png_bytes, kind, used_text_fallback
 
 
 async def generate_empty_booth(
@@ -705,16 +837,65 @@ async def generate_empty_booth(
             except MetaAIError as exc:
                 exc.pass_no = 1
                 raise
+            pass2_images = [
+                ("image1_original_reference.png", reference_png),
+                ("image2_cleaned_structure.png", pass1_png),
+            ]
             image_bytes, kind, fb2 = await _run_single_pass(
                 client=client, base_url=base_url, api_key=api_key,
                 model=model, prompt=prompt2,
-                images=[
-                    ("image1_original_reference.png", reference_png),
-                    ("image2_cleaned_structure.png", pass1_png),
-                ],
+                images=pass2_images,
                 pass_no=2, project_id=project_id,
                 dual_panel_retry=(reference_png, pass1_png, prompt2_panel),
             )
+            # --- Similarity gate: SATU retry Tahap 2 bila output drift berat
+            # (halusinasi acak model) dan sisa budget waktu aman. Output
+            # dengan skor tertinggi yang disimpan; retry yang gagal TIDAK
+            # menggugurkan output utama yang sudah ada.
+            score = hist_corr(reference_png, image_bytes)
+            elapsed = time.perf_counter() - started
+            retry_timeout = (
+                compute_retry_timeout(elapsed, timeout)
+                if score < SIMILARITY_RETRY_THRESHOLD
+                else None
+            )
+            drift_retry = False
+            if retry_timeout is not None:
+                logger.warning(
+                    "Meta AI similarity gate | project=%s | histCorr=%.3f < %.2f | "
+                    "elapsed=%.1fs | retry Tahap 2 sekali (timeout=%.0fs)",
+                    project_id, score, SIMILARITY_RETRY_THRESHOLD,
+                    elapsed, retry_timeout,
+                )
+                try:
+                    retry_bytes, retry_kind, fb2_retry = await _run_single_pass(
+                        client=client, base_url=base_url, api_key=api_key,
+                        model=model, prompt=prompt2,
+                        images=pass2_images,
+                        pass_no=2, project_id=project_id,
+                        dual_panel_retry=(reference_png, pass1_png, prompt2_panel),
+                        request_timeout=retry_timeout,
+                    )
+                except MetaAIError as exc:
+                    logger.warning(
+                        "Meta AI retry Tahap 2 gagal (%s) — output utama dipakai | project=%s",
+                        exc.detail, project_id,
+                    )
+                else:
+                    drift_retry = True
+                    retry_score = hist_corr(reference_png, retry_bytes)
+                    retry_wins = retry_score > score
+                    first_score = score
+                    if retry_wins:
+                        image_bytes, kind, score, fb2 = (
+                            retry_bytes, retry_kind, retry_score, fb2_retry,
+                        )
+                    logger.info(
+                        "Meta AI similarity gate selesai | project=%s | "
+                        "skor_utama=%.3f vs retry=%.3f | dipakai=%s",
+                        project_id, first_score, retry_score,
+                        "retry" if retry_wins else "utama",
+                    )
     except MetaAIError:
         raise
     except Exception as exc:  # noqa: BLE001 - kontrak: selalu MetaAIError ke pemanggil
@@ -736,8 +917,10 @@ async def generate_empty_booth(
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     used_text_fallback = bool(fb1 or fb2)
     logger.info(
-        "Meta AI base canvas ok (2 tahap) | project=%s | model=%s | kind=%s | %dms | %dx%s | text_fallback=%s",
-        project_id, model, kind, elapsed_ms, width or 0, height or 0, used_text_fallback,
+        "Meta AI base canvas ok (2 tahap) | project=%s | model=%s | kind=%s | "
+        "%dms | %dx%s | histCorr=%.3f | drift_retry=%s | text_fallback=%s",
+        project_id, model, kind, elapsed_ms, width or 0, height or 0,
+        score, drift_retry, used_text_fallback,
     )
     return MetaImageResult(
         image_url=image_url,

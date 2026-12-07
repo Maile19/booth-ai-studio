@@ -10,6 +10,7 @@ import asyncio
 import base64
 import io
 import json
+import logging
 from pathlib import Path
 
 import httpx
@@ -18,11 +19,18 @@ from PIL import Image
 
 from app.core.config import settings
 from app.services.meta_ai_image import (
+    EDITS_OUTPUT_FORMAT,
+    EDITS_SIZE,
+    SIMILARITY_RETRY_THRESHOLD,
     MetaAIError,
     build_dual_panel,
     build_pass1_cleanup_prompt,
     build_pass2_frontview_prompt,
+    compute_retry_timeout,
+    ensure_png_bytes,
     generate_empty_booth,
+    hist_corr,
+    image_magic_kind,
     normalize_reference_png,
     resolve_meta_config,
     split_pass_timeout,
@@ -127,24 +135,36 @@ def test_build_pass1_cleanup_prompt_locks_angle_without_dims():
         lighting_profile="neon_futuristic",
     )
     lowered = prompt.lower()
-    # Kunci sudut + hapus isi.
+    # Kunci sudut + hapus isi + ganti positif permukaan teks/logo.
     assert "in place" in lowered
-    assert "strictly lock the exact original camera angle" in lowered
-    assert "do not rotate, reframe, or re-project" in lowered
-    assert "remove 100% of movable" in lowered
-    assert "third-party logos" in lowered
-    # Kunci warna & material: tanpa recolor/redesain.
-    assert "color & material lock" in lowered
-    assert "hex-faithful" in lowered
-    assert "no recoloring, no hue shift, no saturation change" in lowered
-    assert "do not redesign, restyle, or redecorate" in lowered
-    assert "recolored surfaces" in lowered
-    # DNA gaya ikut; dimensi proyek TIDAK ikut di Tahap 1.
-    assert "tech_futuristic" in prompt
-    assert "LED wall" in prompt
+    assert "exact camera angle" in lowered
+    assert "remove all people" in lowered
+    assert "replace every logo, brand name, letter, sign and text" in lowered
+    assert "clean blank wall" in lowered
+    assert "identical viewpoint" in lowered
+    # Ringkas natural: tanpa teriakan, sufiks Negative, dan token @Image.
+    assert len(prompt) <= 450
+    assert "negative:" not in lowered
+    assert "@image" not in lowered
+    assert "strictly lock" not in lowered
+    assert "hex-faithful" not in lowered
+    # Blueprint/caption/lighting mentah TIDAK diinjeksi (sumber kontradiksi);
+    # hanya nama style terdedup yang natural.
+    assert "LED wall" not in prompt
+    assert "Tech booth" not in prompt
+    assert "tech_futuristic" not in prompt
+    assert "tech futuristic" in lowered
+    assert lowered.count("tech futuristic") == 1
+    # Dimensi proyek TIDAK ikut di Tahap 1.
     assert "cm wide" not in lowered
     assert "booth type" not in lowered
     assert "front elevation" not in lowered
+
+
+def test_build_pass1_style_suffix_empty_without_slugs():
+    prompt = build_pass1_cleanup_prompt()
+    assert "style reference" not in prompt.lower()
+    assert len(prompt) <= 450
 
 
 def test_build_pass2_frontview_prompt_injects_specs_and_style():
@@ -161,20 +181,21 @@ def test_build_pass2_frontview_prompt_injects_specs_and_style():
     )
     lowered = prompt.lower()
     assert "300cm wide x 600cm deep x 250cm high" in prompt
-    assert "corner booth type" in lowered
     assert "open on the front and one side" in lowered
-    assert "tech_futuristic" in prompt
-    assert "LED wall" in prompt
-    # Geometri ortografik TANPA simetri kiri-kanan (aman untuk Corner).
-    assert "orthographic straight-on front elevation" in lowered
-    assert "flat horizontal floor baseline" in lowered
-    assert "vertical walls parallel to frame edges" in lowered
+    # Rujukan posisional natural (tanpa @Image), lantai kosong + signage blank.
+    assert "the first image is the original booth" in lowered
+    assert "the second image is the same booth already emptied" in lowered
+    assert "re-project the second image" in lowered
+    assert "straight-on eye-level front elevation" in lowered
+    assert "empty floor" in lowered
+    assert "blank brandless signage" in lowered
+    # Ringkas natural + tanpa injeksi mentah.
+    assert len(prompt) <= 450
+    assert "negative:" not in lowered
+    assert "@image" not in lowered
+    assert "LED wall" not in prompt
+    assert "tech futuristic" in lowered
     assert "symmetrical left-right" not in lowered
-    # Jangkar ganda: @Image1 otoritas visual, @Image2 geometri bersih.
-    assert "@image1" in lowered and "original reference" in lowered
-    assert "@image2" in lowered and "already emptied" in lowered
-    assert "anchor every color zone" in lowered
-    assert "re-project @image2" in lowered
 
 
 @pytest.mark.parametrize(
@@ -182,7 +203,7 @@ def test_build_pass2_frontview_prompt_injects_specs_and_style():
     [
         ("inline", "open on the front side only"),
         ("corner", "open on the front and one side"),
-        ("peninsula", "only the back side is walled"),
+        ("peninsula", "open on the front and both sides"),
         ("island", "open on all four sides"),
         ("unknown-type", "open on the front side only"),  # fallback inline
     ],
@@ -203,12 +224,16 @@ def test_build_pass2_frontview_prompt_dual_panel_layout():
     )
     lowered = prompt.lower()
     assert "two side-by-side panels" in lowered
-    assert "left panel" in lowered and "original reference" in lowered
+    assert "left panel" in lowered and "original booth" in lowered
     assert "right panel" in lowered and "already emptied" in lowered
     assert "output only the single front elevation" in lowered
-    assert "diptych" in lowered
-    assert "@image1" not in lowered  # varian panel tidak memakai label @Image
+    assert "never the two panels" in lowered
     assert "300cm wide x 600cm deep x 250cm high" in prompt
+    # Gaya ringkas yang sama: tanpa @Image, Negative, teriakan, injeksi mentah.
+    assert "@image" not in lowered
+    assert "negative:" not in lowered
+    assert "diptych" not in lowered
+    assert len(prompt) <= 550
 
 
 def test_build_dual_panel_dimensions_and_width_cap():
@@ -319,7 +344,7 @@ def test_generate_chains_pass1_output_into_pass2(monkeypatch):
 
 
 def test_generate_pass2_sends_two_image_parts_with_roles(monkeypatch):
-    """Tahap 2: part `image` berulang [referensi asli, struktur bersih] + @Image."""
+    """Tahap 2: part `image` berulang [referensi asli, struktur bersih] + prompt posisional."""
     _with_key(monkeypatch)
     bodies: list[bytes] = []
 
@@ -336,13 +361,66 @@ def test_generate_pass2_sends_two_image_parts_with_roles(monkeypatch):
     assert len(bodies) == 2
     # Tahap 1: satu gambar.
     assert bodies[0].count(b'name="image"') == 1
-    # Tahap 2: dua gambar berurutan + label peran di prompt.
+    # Tahap 2: dua gambar berurutan + rujukan posisional di prompt.
     assert bodies[1].count(b'name="image"') == 2
     assert b'filename="image1_original_reference.png"' in bodies[1]
     assert b'filename="image2_cleaned_structure.png"' in bodies[1]
     assert bodies[1].index(b"image1_original_reference") < bodies[1].index(b"image2_cleaned_structure")
-    assert b"@Image1" in bodies[1] and b"@Image2" in bodies[1]
+    assert b"The first image is the original booth" in bodies[1]
+    assert b"The second image is the same booth already emptied" in bodies[1]
+    assert b"@Image1" not in bodies[1] and b"@Image2" not in bodies[1]
     assert result.used_text_fallback is False
+
+
+def test_generate_edits_payload_sends_verified_fields(monkeypatch):
+    """Kedua tahap mengirim output_format=png + size=1792x1024 terverifikasi."""
+    _with_key(monkeypatch)
+    bodies: list[bytes] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.content)
+        return httpx.Response(200, json={"data": [{"b64_json": _b64(_png_bytes())}]})
+
+    _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-fields"),
+            transport=httpx.MockTransport(_handler),
+        )
+    )
+    assert len(bodies) == 2
+    for body in bodies:
+        assert b'name="output_format"' in body
+        assert EDITS_OUTPUT_FORMAT.encode() in body
+        assert b'name="size"' in body
+        assert EDITS_SIZE.encode() in body
+        assert b"tool_enablement" not in body  # OMIT demi payload purity
+    assert EDITS_OUTPUT_FORMAT == "png"
+    assert EDITS_SIZE == "1792x1024"
+
+
+def test_generate_generations_fallback_body_stays_minimal(monkeypatch):
+    """Fallback /images/generations hanya model+prompt (tanpa field tak terverifikasi)."""
+    _with_key(monkeypatch)
+    payload = _b64(_png_bytes())
+    seen: list[dict] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/images/edits":
+            return httpx.Response(404, json={"error": "no such endpoint"})
+        body = json.loads(request.content.decode("utf-8"))
+        seen.append(body)
+        return httpx.Response(200, json={"data": [{"b64_json": payload}]})
+
+    result = _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-min"),
+            transport=httpx.MockTransport(_handler),
+        )
+    )
+    assert len(seen) == 2
+    for body in seen:
+        assert set(body.keys()) == {"model", "prompt"}
+    assert result.used_text_fallback is True
 
 
 def test_generate_pass2_multi_rejected_retries_dual_panel(monkeypatch):
@@ -578,3 +656,324 @@ def test_load_reference_bytes_reads_media_file(monkeypatch):
     assert _run(load_reference_bytes(None)) is None
     # Path traversal ditolak.
     assert _run(load_reference_bytes("/media/../x.png")) is None
+
+
+# --------------------------------------------------------------------------- #
+# Magic-byte helpers + WEBP→PNG normalization                                  #
+# --------------------------------------------------------------------------- #
+
+
+def test_image_magic_kind_detects_formats():
+    assert image_magic_kind(_png_bytes()) == "png"
+    assert image_magic_kind(_webp_bytes()) == "webp"
+    buffer = io.BytesIO()
+    Image.new("RGB", (16, 16), (1, 2, 3)).save(buffer, format="JPEG")
+    assert image_magic_kind(buffer.getvalue()) == "jpeg"
+    assert image_magic_kind(b"bukan gambar") == "unknown"
+
+
+def test_ensure_png_bytes_passes_png_through_untouched():
+    png = _png_bytes()
+    assert ensure_png_bytes(png) is png  # tanpa re-encode
+
+
+def test_ensure_png_bytes_converts_webp_to_real_png():
+    out = ensure_png_bytes(_webp_bytes(color=(9, 200, 30), size=(120, 80)))
+    assert out.startswith(b"\x89PNG\r\n\x1a\n")
+    with Image.open(io.BytesIO(out)) as img:
+        assert img.format == "PNG"
+        assert img.size == (120, 80)
+
+
+def test_ensure_png_bytes_rejects_garbage():
+    with pytest.raises(MetaAIError):
+        ensure_png_bytes(b"bukan gambar sama sekali")
+
+
+def test_generate_webp_output_persisted_as_real_png(monkeypatch):
+    """Output API WEBP dinormalisasi: file `.png` selalu berisi PNG asli."""
+    _with_key(monkeypatch)
+    payload = _b64(_webp_bytes())
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [{"b64_json": payload}]})
+
+    result = _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-webp"),
+            transport=httpx.MockTransport(_handler),
+        )
+    )
+    stored = Path(settings.storage_local_root) / result.storage_key
+    assert stored.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert (result.width, result.height) == (900, 700)
+
+
+# --------------------------------------------------------------------------- #
+# hist_corr + similarity-gate retry math                                       #
+# --------------------------------------------------------------------------- #
+
+
+def test_hist_corr_identical_is_one_and_invalid_is_zero():
+    ref = _png_bytes()
+    assert hist_corr(ref, ref) == pytest.approx(1.0)
+    assert hist_corr(ref, b"bukan gambar") == 0.0
+    assert hist_corr(b"bukan gambar", ref) == 0.0
+
+
+def test_hist_corr_disjoint_solids_score_below_threshold():
+    ref = _png_bytes(color=(40, 90, 160))
+    drift = _png_bytes(color=(200, 10, 60))
+    assert SIMILARITY_RETRY_THRESHOLD == 0.20
+    assert hist_corr(ref, drift) < SIMILARITY_RETRY_THRESHOLD
+
+
+@pytest.mark.parametrize(
+    "elapsed, total, expected",
+    [
+        (0.0, 150.0, 75.0),     # budget penuh -> cap 75/tahap
+        (50.0, 150.0, 75.0),
+        (90.0, 150.0, 50.0),    # 150-90-10: override per-request ketat
+        (94.9, 150.0, 45.1),
+        (95.0, 150.0, None),    # tepat di plafon -> tanpa retry
+        (100.0, 150.0, None),
+        (0.0, 60.0, 50.0),      # total kecil: jendela sisa penuh
+        (10.0, 60.0, None),     # elapsed >= total-55 -> tanpa retry
+        (0.0, 30.0, None),      # total 30: tak ada ruang retry aman
+        ("rusak", 150.0, None),
+        (-1.0, 150.0, None),
+        (0.0, 0.0, None),
+    ],
+)
+def test_compute_retry_timeout(elapsed, total, expected):
+    got = compute_retry_timeout(elapsed, total)
+    if expected is None:
+        assert got is None
+    else:
+        assert got == pytest.approx(expected)
+
+
+def _with_key_150(monkeypatch):
+    """Budget total 150s agar similarity gate bisa terpicu (elapsed < 95)."""
+    _with_key(monkeypatch)
+    monkeypatch.setattr(settings, "meta_ai_timeout_seconds", 150.0)
+
+
+def _scripted_clock(monkeypatch, switch_after: int, before: float, after: float):
+    """Patch perf_counter: `before` untuk N panggilan pertama, lalu `after`."""
+    import app.services.meta_ai_image as meta_mod
+
+    calls = {"n": 0}
+
+    def _fake() -> float:
+        calls["n"] += 1
+        return before if calls["n"] <= switch_after else after
+
+    monkeypatch.setattr(meta_mod.time, "perf_counter", _fake)
+
+
+def test_gate_retries_once_and_keeps_higher_score(monkeypatch):
+    """histCorr rendah + budget aman -> SATU retry; skor tertinggi disimpan."""
+    _with_key_150(monkeypatch)
+    ref_color = (40, 90, 160)
+    drift = _png_bytes(color=(200, 10, 60), size=(640, 480))
+    fixed = _png_bytes(color=ref_color, size=(640, 480))
+    calls = {"n": 0}
+    timeouts: list[dict] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        timeouts.append(dict(request.extensions["timeout"]))
+        if calls["n"] == 1:
+            return httpx.Response(200, json={"data": [{"b64_json": _b64(_png_bytes())}]})
+        payload = drift if calls["n"] == 2 else fixed
+        return httpx.Response(200, json={"data": [{"b64_json": _b64(payload)}]})
+
+    result = _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-gate",
+                               reference_bytes=_png_bytes(color=ref_color)),
+            transport=httpx.MockTransport(_handler),
+        )
+    )
+    assert calls["n"] == 3  # tahap1 + tahap2 utama + SATU retry gate
+    assert timeouts[2]["read"] == 75.0  # override per-request eksplisit
+    stored = Path(settings.storage_local_root) / result.storage_key
+    assert stored.read_bytes() == fixed  # retry (skor 1.0) mengalahkan drift
+    assert result.used_text_fallback is False
+
+
+def test_gate_retry_timeout_override_bounds_wall_clock(monkeypatch):
+    """Retry memakai min(75, total-elapsed-10): elapsed=90 -> timeout 50s."""
+    _with_key_150(monkeypatch)
+    _scripted_clock(monkeypatch, switch_after=5, before=0.0, after=90.0)
+    drift = _png_bytes(color=(200, 10, 60), size=(640, 480))
+    calls = {"n": 0}
+    timeouts: list[dict] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        timeouts.append(dict(request.extensions["timeout"]))
+        payload = _png_bytes() if calls["n"] == 1 else drift
+        return httpx.Response(200, json={"data": [{"b64_json": _b64(payload)}]})
+
+    _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-budget"),
+            transport=httpx.MockTransport(_handler),
+        )
+    )
+    assert calls["n"] == 3
+    assert timeouts[0]["read"] == 75.0  # default client (split 150/2)
+    assert timeouts[1]["read"] == 75.0
+    assert timeouts[2]["read"] == pytest.approx(50.0)  # override ketat
+    # elapsed(90) + retry(50) + margin(10) = total(150): tak pernah jebol.
+
+
+def test_gate_no_retry_when_similar_or_over_budget(monkeypatch):
+    """Skor tinggi -> tanpa retry; elapsed >= 95 -> tanpa retry walau drift."""
+    _with_key_150(monkeypatch)
+    calls = {"n": 0}
+
+    def _similar_handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(200, json={"data": [{"b64_json": _b64(_png_bytes())}]})
+
+    _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-calmsim"),
+            transport=httpx.MockTransport(_similar_handler),
+        )
+    )
+    assert calls["n"] == 2  # histCorr 1.0: gate diam
+
+
+def test_gate_no_retry_over_budget(monkeypatch):
+    _with_key_150(monkeypatch)
+    _scripted_clock(monkeypatch, switch_after=5, before=0.0, after=100.0)
+    drift = _png_bytes(color=(200, 10, 60), size=(640, 480))
+    calls = {"n": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        payload = _png_bytes() if calls["n"] == 1 else drift
+        return httpx.Response(200, json={"data": [{"b64_json": _b64(payload)}]})
+
+    result = _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-over"),
+            transport=httpx.MockTransport(_handler),
+        )
+    )
+    assert calls["n"] == 2  # elapsed=100 >= 95: tanpa retry, output utama dipakai
+    stored = Path(settings.storage_local_root) / result.storage_key
+    assert stored.read_bytes() == drift
+
+
+def test_gate_retry_failure_keeps_original_output(monkeypatch):
+    """Retry gate yang gagal TIDAK menggugurkan output utama yang sudah ada."""
+    _with_key_150(monkeypatch)
+    drift = _png_bytes(color=(200, 10, 60), size=(640, 480))
+    calls = {"n": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(200, json={"data": [{"b64_json": _b64(_png_bytes())}]})
+        if calls["n"] == 2:
+            return httpx.Response(200, json={"data": [{"b64_json": _b64(drift)}]})
+        raise httpx.TimeoutException("retry timeout", request=request)
+
+    result = _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-retryfail"),
+            transport=httpx.MockTransport(_handler),
+        )
+    )
+    assert calls["n"] == 3
+    stored = Path(settings.storage_local_root) / result.storage_key
+    assert stored.read_bytes() == drift
+
+
+def test_gate_tie_keeps_original_output(monkeypatch):
+    """Skor retry seri -> output utama dipertahankan (deterministik)."""
+    _with_key_150(monkeypatch)
+    drift = _png_bytes(color=(200, 10, 60), size=(640, 480))
+    calls = {"n": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        payload = _png_bytes() if calls["n"] == 1 else drift
+        return httpx.Response(200, json={"data": [{"b64_json": _b64(payload)}]})
+
+    result = _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-tie"),
+            transport=httpx.MockTransport(_handler),
+        )
+    )
+    assert calls["n"] == 3
+    stored = Path(settings.storage_local_root) / result.storage_key
+    assert stored.read_bytes() == drift
+
+
+# --------------------------------------------------------------------------- #
+# Emisi log INFO booth.*                                                      #
+# --------------------------------------------------------------------------- #
+
+
+def test_generate_emits_structured_info_logs(monkeypatch):
+    """Tiap tahap + ringkasan akhir tercatat di logger booth.meta_ai_image."""
+    _with_key(monkeypatch)
+    records: list[logging.LogRecord] = []
+
+    class _Sink(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    target = logging.getLogger("booth.meta_ai_image")
+    sink = _Sink(level=logging.INFO)
+    target.addHandler(sink)
+    try:
+        _run(
+            generate_empty_booth(
+                **_generate_kwargs(project_id="proj-logs"),
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(
+                        200, json={"data": [{"b64_json": _b64(_png_bytes())}]}
+                    )
+                ),
+            )
+        )
+    finally:
+        target.removeHandler(sink)
+    messages = [r.getMessage() for r in records if r.levelno == logging.INFO]
+    assert any("Tahap 1 ok" in m and "http=200" in m for m in messages)
+    assert any("Tahap 2 ok" in m and "http=200" in m for m in messages)
+    assert any("base canvas ok" in m and "histCorr=" in m for m in messages)
+    assert all("test-key" not in m for m in messages)  # tanpa secret
+
+
+def test_configure_booth_logging_idempotent_single_handler():
+    """Setup logging booth: level INFO + SATU StreamHandler, idempoten."""
+    import app.main as main_mod
+
+    booth = logging.getLogger("booth")
+    saved_handlers, saved_level, saved_propagate = (
+        booth.handlers[:],
+        booth.level,
+        booth.propagate,
+    )
+    try:
+        booth.handlers = []
+        booth.propagate = True
+        main_mod._configure_booth_logging()
+        main_mod._configure_booth_logging()
+        streams = [h for h in booth.handlers if isinstance(h, logging.StreamHandler)]
+        assert len(streams) == 1
+        assert booth.level == logging.INFO
+        assert booth.propagate is False
+    finally:
+        booth.handlers = saved_handlers
+        booth.setLevel(saved_level)
+        booth.propagate = saved_propagate

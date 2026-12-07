@@ -15,6 +15,31 @@ from app.api.routes import ai, assets, auth, health, placements, projects, refer
 from app.core.config import settings
 from app.services.reference_jobs import reconcile_orphaned_jobs
 
+def _configure_booth_logging() -> None:
+    """Pastikan log `booth.*` level INFO sampai ke journalctl di bawah Uvicorn.
+
+    Uvicorn tanpa `--log-level` membiarkan root logger di WARNING sehingga
+    semua `logger.info("booth...")` hilang tak tercatat (temuan forensik
+    Track 5). Handler khusus dipasang idempoten (sekali saja) pada namespace
+    `booth` dengan `propagate = False` agar tidak duplikat via root dan
+    logger pihak ketiga (uvicorn, httpx, sqlalchemy) tidak kebanjiran.
+    Secret tetap aman: modul `booth.*` tidak pernah melog kredensial
+    (lihat `_redact` di `meta_ai_image.py`).
+    """
+    booth_logger = logging.getLogger("booth")
+    booth_logger.setLevel(logging.INFO)
+    if not booth_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setLevel(logging.INFO)
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+        )
+        booth_logger.addHandler(handler)
+    booth_logger.propagate = False
+
+
+_configure_booth_logging()
+
 logger = logging.getLogger("booth.main")
 
 
