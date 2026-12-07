@@ -41,8 +41,11 @@ def process_reference_image(file_data: bytes, original_filename: str) -> dict:
         raise ValueError("Resolution too low")
     
     aspect_ratio = img.width / img.height
-    if aspect_ratio < 0.65 or aspect_ratio > 3.0:
-        raise ValueError("Aspect ratio unsupported")
+    if aspect_ratio < 0.50 or aspect_ratio > 3.0:
+        raise ValueError(
+            f"Aspect ratio unsupported ({img.width}x{img.height}, "
+            f"ar={aspect_ratio:.2f}; allowed 0.50–3.00)"
+        )
 
     # 2. Paths
     file_hash = hashlib.sha256(file_data).hexdigest()
