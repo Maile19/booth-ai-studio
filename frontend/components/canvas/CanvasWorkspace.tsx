@@ -44,6 +44,7 @@ import { dataUrlToBlob, downloadDataUrl, type ExportMaps } from "@/lib/canvas-ex
 import type { AssetInfo, StageHandle } from "@/components/canvas/KonvaStage";
 import { LightingPanel } from "@/components/canvas/LightingPanel";
 import MetallicButton from "@/components/ui/button-metallic";
+import { useLoadingWhile } from "@/lib/loading";
 
 const KonvaStage = dynamic(() => import("@/components/canvas/KonvaStage"), {
   ssr: false,
@@ -457,6 +458,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
   const [error, setError] = useState<string | null>(null);
   const [maps, setMaps] = useState<ExportMaps | null>(null);
   const [exporting, setExporting] = useState(false);
+  useLoadingWhile(exporting, "Mengekspor…");
   const [histVer, setHistVer] = useState(0);
   const [histSize, setHistSize] = useState({ past: 0, future: 0 });
   const [stageWidth, setStageWidth] = useState(880);
@@ -1354,7 +1356,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
                       title="Referensi asli — pembanding desain & warna"
                       loading="lazy"
                       decoding="async"
-                      className="h-20 w-full rounded-xl border border-white/10 bg-slate-950 object-cover"
+                      className="aspect-video w-full rounded-xl border border-white/10 bg-slate-950 object-cover"
                     />
                     <figcaption className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">
                       Referensi
@@ -1369,7 +1371,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
                         title="Base kanvas hasil generate"
                         loading="lazy"
                         decoding="async"
-                        className="h-20 w-full rounded-xl border border-emerald-300/40 bg-slate-950 object-cover"
+                        className="aspect-video w-full rounded-xl border border-emerald-300/40 bg-slate-950 object-cover"
                       />
                       <figcaption className="text-[9px] font-semibold uppercase tracking-wider text-emerald-300/80">
                         Base
