@@ -1094,9 +1094,9 @@ function HarvestControlDeck({
   const busy = (mode: HarvestMode) => busyMode === mode;
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid min-w-0 gap-4 lg:grid-cols-2">
       {/* 1. One-click all styles */}
-      <div className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.025] p-4 transition-colors hover:border-cyan-300/25">
+      <div className="flex min-w-0 max-w-full flex-col rounded-2xl border border-white/10 bg-white/[0.025] p-4 transition-colors hover:border-cyan-300/25">
         <div className="flex items-start gap-3">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-cyan-400/20 to-blue-500/10 text-cyan-200 ring-1 ring-inset ring-cyan-300/25">
             <Icon name="layers" />
@@ -1146,7 +1146,7 @@ function HarvestControlDeck({
       </div>
 
       {/* 2. Keyword harvester */}
-      <div className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.025] p-4 transition-colors hover:border-fuchsia-300/25">
+      <div className="flex min-w-0 max-w-full flex-col rounded-2xl border border-white/10 bg-white/[0.025] p-4 transition-colors hover:border-fuchsia-300/25">
         <div className="flex items-start gap-3">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-fuchsia-400/20 to-violet-500/10 text-fuchsia-200 ring-1 ring-inset ring-fuchsia-300/25">
             <Icon name="tag" />
@@ -1197,7 +1197,7 @@ function HarvestControlDeck({
             </span>
           </div>
 
-          <div className="mt-1.5 flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Kategori kata kunci">
+          <div className="mt-1.5 flex max-w-full gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Kategori kata kunci">
             <button
               type="button"
               role="tab"
@@ -1325,7 +1325,7 @@ function HarvestControlDeck({
       </div>
 
       {/* 3. Batch URL ingest */}
-      <div className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.025] p-4 transition-colors hover:border-cyan-300/25">
+      <div className="flex min-w-0 max-w-full flex-col rounded-2xl border border-white/10 bg-white/[0.025] p-4 transition-colors hover:border-cyan-300/25">
         <div className="flex items-start gap-3">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-cyan-400/20 to-sky-500/10 text-cyan-200 ring-1 ring-inset ring-cyan-300/25">
             <Icon name="link" />
@@ -1375,7 +1375,7 @@ function HarvestControlDeck({
       </div>
 
       {/* 4. Direct multi-file upload */}
-      <div className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.025] p-4 transition-colors hover:border-fuchsia-300/25">
+      <div className="flex min-w-0 max-w-full flex-col rounded-2xl border border-white/10 bg-white/[0.025] p-4 transition-colors hover:border-fuchsia-300/25">
         <div className="flex items-start gap-3">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-fuchsia-400/20 to-violet-500/10 text-fuchsia-200 ring-1 ring-inset ring-fuchsia-300/25">
             <Icon name="upload" />
@@ -2599,7 +2599,7 @@ function ReferenceHarvesterPanelView() {
   const hasActiveJob = jobs.some(isActiveJob);
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 max-w-full space-y-6 overflow-x-clip">
       <header className="relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-cyan-400/[0.08] via-[#070912] to-fuchsia-400/[0.08] p-5 sm:p-6">
         <div className="relative z-10 flex flex-wrap items-start justify-between gap-3">
           <div>
