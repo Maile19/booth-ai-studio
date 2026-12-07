@@ -302,7 +302,8 @@ def test_upload_all_non_booth_returns_422_with_reason(client, admin_headers, mon
 
 
 def test_upload_gateway_outage_returns_201_pending_unverified(client, admin_headers, monkeypatch, db_path):
-    """Rute upload saat gateway mati: 201 + status pending_unverified + warning."""
+    """Rute upload saat gateway mati + flag MATI: 201 + status pending_unverified + warning."""
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", False)
     monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
     response = client.post(
         "/api/admin/references/upload",
@@ -517,14 +518,16 @@ def test_booth_prompt_still_blocks_true_non_booths():
 # --------------------------------------------------------------------------- #
 
 
-def _run_gateway(script, monkeypatch):
+def _run_gateway(script, monkeypatch, *, reset=True, posts=None, sleeps=None):
     """Jalankan post_chat_completion dengan HTTP terskrip; kembalikan (hasil, posts, sleeps)."""
     import httpx as httpx_mod
 
     import app.services.vision_gateway as gateway
 
-    posts: list[dict] = []
-    sleeps: list[float] = []
+    if posts is None:
+        posts = []
+    if sleeps is None:
+        sleeps = []
 
     class _FakeResp:
         def __init__(self, status: int, payload):
@@ -563,6 +566,8 @@ def _run_gateway(script, monkeypatch):
 
     monkeypatch.setattr(gateway.httpx, "AsyncClient", _FakeClient)
     monkeypatch.setattr(gateway.asyncio, "sleep", _no_sleep)
+    if reset:
+        gateway.reset_vision_circuit()
     result = asyncio.run(
         gateway.post_chat_completion(
             api_url="http://gateway/v1",
@@ -742,7 +747,8 @@ def _unavailable_gate():
 
 
 def test_upload_gateway_outage_persists_pending_unverified(db_path, monkeypatch):
-    """Upload saat gateway mati: disimpan pending + warning, BUKAN ditolak."""
+    """Upload saat gateway mati + flag MATI: disimpan pending + warning, BUKAN ditolak."""
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", False)
     monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
     suffix = uuid.uuid4().hex[:8]
     result = asyncio.run(
@@ -776,9 +782,10 @@ def test_upload_gateway_outage_persists_pending_unverified(db_path, monkeypatch)
 
 
 def test_harvest_gateway_outage_records_failed_not_non_booth(monkeypatch):
-    """Harvest saat gateway mati: kind failed + marker outage, counter non-booth bersih."""
+    """Harvest saat gateway mati + flag MATI: kind failed + marker outage, counter non-booth bersih."""
     from app.services.reference_classifier import GATEWAY_UNAVAILABLE_LOG_PREFIX
 
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", False)
     monkeypatch.setattr(
         reference_harvester,
         "_search_images",
@@ -829,10 +836,11 @@ def test_harvest_gateway_outage_records_failed_not_non_booth(monkeypatch):
 
 
 def test_ingest_url_gateway_outage_returns_failed_with_marker(monkeypatch):
-    """Ingest URL saat gateway mati: kind failed + marker outage."""
+    """Ingest URL saat gateway mati + flag MATI: kind failed + marker outage."""
     import app.services.reference_harvester as harvester
     from app.services.reference_classifier import GATEWAY_UNAVAILABLE_LOG_PREFIX
 
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", False)
     monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
 
     async def _safe_true(url: str) -> bool:
@@ -869,3 +877,381 @@ def test_ingest_url_gateway_outage_returns_failed_with_marker(monkeypatch):
     assert result["kind"] == "failed"
     assert GATEWAY_UNAVAILABLE_LOG_PREFIX in result["error"]
     assert NON_BOOTH_LOG_PREFIX not in result["error"]
+
+
+# --------------------------------------------------------------------------- #
+# Fail-open: admisi saat gateway mati (flag default True)                      #
+# --------------------------------------------------------------------------- #
+
+
+def _delete_reference_row(db_path, ref_id):
+    engine = create_engine(f"sqlite:///{db_path}", future=True)
+    try:
+        with Session(engine) as session:
+            row = session.get(CuratedReference, ref_id)
+            if row is not None:
+                session.delete(row)
+                session.commit()
+    finally:
+        engine.dispose()
+
+
+def test_fail_open_healthy_true_stays_verified_without_marker(db_path, monkeypatch):
+    """Vonis true + flag True: created approved TANPA tag vision_bypassed."""
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", True)
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _allow_booth())
+    result = asyncio.run(
+        reference_harvester._store_reference(
+            data=_png_bytes((30, 200, 90), variant=0),
+            filename="healthy-true.png",
+            source_url=None,
+            caption="healthy-true",
+            auto_approve=True,
+            auto_classify=False,
+        )
+    )
+    try:
+        assert result["kind"] == "created"
+        assert result["status"] == "approved"
+        engine = create_engine(f"sqlite:///{db_path}", future=True)
+        try:
+            with Session(engine) as session:
+                row = session.get(CuratedReference, result["id"])
+                assert "vision_bypassed" not in (row.style_tags or "")
+        finally:
+            engine.dispose()
+    finally:
+        _delete_reference_row(db_path, result["id"])
+
+
+def test_fail_open_explicit_false_still_rejects(db_path, monkeypatch):
+    """Vonis model false + flag True: TETAP NonBoothError, tanpa insert."""
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", True)
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _reject_gate())
+    before = _reference_count(db_path)
+    with pytest.raises(NonBoothError):
+        asyncio.run(
+            reference_harvester._store_reference(
+                data=_png_bytes((200, 60, 60), variant=2),
+                filename="explicit-false.png",
+                source_url=None,
+                caption="explicit-false",
+                auto_approve=True,
+                auto_classify=False,
+            )
+        )
+    assert _reference_count(db_path) == before
+
+
+def test_fail_open_upload_outage_approves_with_marker(db_path, monkeypatch):
+    """Upload + gateway mati + flag True: fail_open_approved + tag audit."""
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", True)
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
+    suffix = uuid.uuid4().hex[:8]
+    result = asyncio.run(
+        reference_harvester.store_uploaded_image(
+            _png_bytes((90, 30, 200), variant=1),
+            f"failopen-{suffix}.png",
+            auto_approve=True,
+            auto_classify=True,
+        )
+    )
+    assert result["kind"] == "fail_open_approved"
+    assert result["status"] == "approved"
+    assert "tanpa verifikasi Vision" in result["warning"]
+    engine = create_engine(f"sqlite:///{db_path}", future=True)
+    try:
+        with Session(engine) as session:
+            row = session.scalars(
+                select(CuratedReference).where(CuratedReference.id == result["id"])
+            ).one()
+            assert row.status == "approved"
+            assert "vision_bypassed" in (row.style_tags or "")
+            image_url, thumb_url = row.image_url, row.thumbnail_url
+            session.delete(row)
+            session.commit()
+    finally:
+        engine.dispose()
+    storage_root = Path(settings.storage_local_root).resolve()
+    for url in (image_url, thumb_url):
+        target = storage_root / url[len("/media/") :]
+        assert target.is_file()
+        target.unlink()
+
+
+def test_fail_open_upload_respects_auto_approve_false(db_path, monkeypatch):
+    """Fail-open + auto_approve=False eksplisit: disimpan pending (tak ditolak)."""
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", True)
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
+    suffix = uuid.uuid4().hex[:8]
+    result = asyncio.run(
+        reference_harvester.store_uploaded_image(
+            _png_bytes((200, 150, 30), variant=0),
+            f"failopen-pending-{suffix}.png",
+            auto_approve=False,
+            auto_classify=True,
+        )
+    )
+    try:
+        assert result["kind"] == "fail_open_approved"
+        assert result["status"] == "pending"
+    finally:
+        _delete_reference_row(db_path, result["id"])
+
+
+def test_fail_open_harvest_outage_approves_and_counts(db_path, monkeypatch):
+    """Harvest + gateway mati + flag True: created fail-open, marker info, target tercapai."""
+    from app.services.reference_classifier import FAIL_OPEN_LOG_PREFIX
+
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", True)
+    monkeypatch.setattr(
+        reference_harvester,
+        "_search_images",
+        lambda keyword, count: [{"image": "https://example.com/booth.jpg", "title": "nice expo booth"}],
+    )
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
+
+    class _FakeResp:
+        def __init__(self, content: bytes):
+            self.content = content
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url):
+            return _FakeResp(_png_bytes((40, 180, 120), variant=1))
+
+    monkeypatch.setattr(reference_harvester.httpx, "AsyncClient", _FakeClient)
+    events: list[dict] = []
+
+    async def _callback(result: dict) -> None:
+        events.append(result)
+
+    created = asyncio.run(
+        reference_harvester.harvest_by_keyword(
+            "expo booth",
+            1,
+            auto_approve=True,
+            auto_classify=False,
+            on_candidate=_callback,
+        )
+    )
+    try:
+        assert len(created) == 1
+        assert len(events) == 1
+        assert events[0]["kind"] == "fail_open_approved"
+        assert FAIL_OPEN_LOG_PREFIX in events[0]["error"]
+        assert NON_BOOTH_LOG_PREFIX not in events[0]["error"]
+    finally:
+        for ref_id in created:
+            _delete_reference_row(db_path, ref_id)
+
+
+def test_fail_open_ingest_url_outage_approves(db_path, monkeypatch):
+    """Ingest URL + gateway mati + flag True: fail_open_approved."""
+    import app.services.reference_harvester as harvester
+    from app.services.reference_classifier import FAIL_OPEN_LOG_PREFIX
+
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", True)
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
+
+    async def _safe_true(url: str) -> bool:
+        return True
+
+    class _FakeResp:
+        content = _png_bytes((120, 200, 60), variant=2)
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url):
+            return _FakeResp()
+
+    monkeypatch.setattr(harvester.httpx, "AsyncClient", _FakeClient)
+    monkeypatch.setattr(harvester, "is_safe_url", _safe_true)
+    result = asyncio.run(
+        reference_harvester.ingest_url(
+            "https://example.com/booth-failopen.png",
+            auto_approve=True,
+            auto_classify=False,
+        )
+    )
+    try:
+        assert result["kind"] == "fail_open_approved"
+        assert FAIL_OPEN_LOG_PREFIX in result["error"]
+    finally:
+        if result.get("id"):
+            _delete_reference_row(db_path, result["id"])
+
+
+def test_fail_open_local_media_still_rejects(db_path, monkeypatch):
+    """Fail-open TIDAK melewati validasi media lokal (aspek/bytes)."""
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", True)
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
+    before = _reference_count(db_path)
+    with pytest.raises(ValueError, match="Aspect ratio unsupported"):
+        asyncio.run(
+            reference_harvester._store_reference(
+                data=_png_bytes((80, 80, 80), size=(640, 1400)),
+                filename="strip.png",
+                source_url=None,
+                caption="strip",
+                auto_approve=True,
+                auto_classify=False,
+            )
+        )
+    with pytest.raises(ValueError, match="Invalid image file"):
+        asyncio.run(
+            reference_harvester._store_reference(
+                data=b"bukan gambar",
+                filename="rusak.png",
+                source_url=None,
+                caption="rusak",
+                auto_approve=True,
+                auto_classify=False,
+            )
+        )
+    assert _reference_count(db_path) == before
+
+
+def test_upload_fail_open_returns_201_approved(client, admin_headers, monkeypatch, db_path):
+    """Rute upload + gateway mati + flag True: 201 fail_open_approved."""
+    monkeypatch.setattr(settings, "vision_fail_open_on_outage", True)
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
+    response = client.post(
+        "/api/admin/references/upload",
+        data={"auto_approve": "true"},
+        files={"file": ("booth-failopen.png", _png_bytes((140, 60, 220), variant=1), "image/png")},
+        headers=admin_headers,
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    created_id = body.get("id")
+    try:
+        assert body["status"] == "approved"
+        results = {item["filename"]: item for item in body["upload_results"]}
+        item = results["booth-failopen.png"]
+        assert item["status"] == "fail_open_approved"
+        assert "tanpa verifikasi Vision" in item["reason"]
+    finally:
+        if created_id:
+            _delete_reference_row(db_path, created_id)
+
+
+# --------------------------------------------------------------------------- #
+# Circuit breaker: trip cepat, skip <1ms, pulih half-open                     #
+# --------------------------------------------------------------------------- #
+
+
+def test_circuit_opens_after_threshold_then_skips_http(monkeypatch):
+    """2 gagal transien beruntun -> open; panggilan ke-3 tanpa HTTP sama sekali."""
+    import app.services.vision_gateway as gateway
+
+    monkeypatch.setattr(settings, "vision_circuit_breaker_threshold", 2)
+    posts: list[dict] = []
+    gateway.reset_vision_circuit()
+    for _ in range(2):
+        result, _, _ = _run_gateway(
+            [("status", 503, "a"), ("status", 503, "b")],
+            monkeypatch,
+            reset=False,
+            posts=posts,
+        )
+        assert result is None
+    assert gateway.vision_circuit_snapshot()["state"] == "open"
+    before = len(posts)
+    result, _, _ = _run_gateway([("status", 200, _ok_choices())], monkeypatch, reset=False, posts=posts)
+    assert result is None
+    assert len(posts) == before  # dilewati: nol HTTP
+
+
+def test_circuit_immediate_trip_on_402_and_429(monkeypatch):
+    """402/429: 1 kegagalan langsung open, tanpa retry."""
+    import app.services.vision_gateway as gateway
+
+    for status in (402, 429):
+        result, posts, sleeps = _run_gateway([( "status", status, "habis")], monkeypatch)
+        assert result is None
+        assert len(posts) == 1
+        assert sleeps == []
+        assert gateway.vision_circuit_snapshot()["state"] == "open"
+
+
+def test_circuit_immediate_trip_on_quota_words(monkeypatch):
+    """Body kuota/kredit/rate-limit: trip seketika tanpa retry."""
+    import app.services.vision_gateway as gateway
+
+    result, posts, _ = _run_gateway(
+        [("status", 400, '{"error": "insufficient quota for model"}')], monkeypatch
+    )
+    assert result is None
+    assert len(posts) == 1
+    assert gateway.vision_circuit_snapshot()["state"] == "open"
+
+
+def test_quota_keywords_exclude_max_tokens():
+    """'max_tokens exceeded' (request kepanjangan) BUKAN sinyal kuota habis."""
+    import app.services.vision_gateway as gateway
+
+    assert gateway._body_signals_quota_exhaustion("Rate limit exceeded, retry later") is True
+    assert gateway._body_signals_quota_exhaustion("Insufficient balance") is True
+    assert gateway._body_signals_quota_exhaustion("invalid token") is True
+    assert gateway._body_signals_quota_exhaustion("max_tokens exceeded") is False
+    assert gateway._body_signals_quota_exhaustion("bad request") is False
+    assert gateway._body_signals_quota_exhaustion(None) is False
+
+
+def test_circuit_half_open_recovers_on_success(monkeypatch):
+    """Cooldown berlalu -> probe half-open sukses -> closed, verifikasi normal lanjut."""
+    import app.services.vision_gateway as gateway
+
+    monkeypatch.setattr(settings, "vision_circuit_breaker_threshold", 1)
+    monkeypatch.setattr(settings, "vision_circuit_breaker_seconds", 3600)
+    result, posts, _ = _run_gateway([("status", 429, "habis")], monkeypatch)
+    assert result is None
+    assert gateway.vision_circuit_snapshot()["state"] == "open"
+    gateway._CIRCUIT._opened_at -= 4000  # simulasikan cooldown berlalu
+    result, posts, _ = _run_gateway(
+        [("status", 200, _ok_choices())], monkeypatch, reset=False, posts=posts
+    )
+    assert result == "OK"
+    assert gateway.vision_circuit_snapshot() == {"state": "closed", "failures": 0}
+
+
+def test_circuit_half_open_failure_extends_cooldown(monkeypatch):
+    """Probe half-open gagal -> tetap open dengan cooldown baru."""
+    import app.services.vision_gateway as gateway
+
+    monkeypatch.setattr(settings, "vision_circuit_breaker_threshold", 1)
+    monkeypatch.setattr(settings, "vision_circuit_breaker_seconds", 3600)
+    _run_gateway([("status", 429, "habis")], monkeypatch)
+    assert gateway.vision_circuit_snapshot()["state"] == "open"
+    first_opened = gateway._CIRCUIT._opened_at
+    gateway._CIRCUIT._opened_at -= 4000
+    result, _, _ = _run_gateway(
+        [("status", 503, "a"), ("status", 503, "b")], monkeypatch, reset=False
+    )
+    assert result is None
+    snap = gateway.vision_circuit_snapshot()
+    assert snap["state"] == "open"
+    assert gateway._CIRCUIT._opened_at > first_opened - 4000

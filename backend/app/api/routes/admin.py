@@ -32,6 +32,7 @@ from app.schemas.lora import LoRATrainCreate, LoRA
 from app.schemas.rab import RabConfigUpdate, RabConfig
 from app.services.system_monitor import get_system_metrics
 from app.services.reference_classifier import (
+    FAIL_OPEN_LOG_PREFIX,
     GATEWAY_UNAVAILABLE_LOG_PREFIX,
     NON_BOOTH_LOG_PREFIX,
     NonBoothError,
@@ -207,13 +208,15 @@ async def upload_reference(
             "status": (
                 "created"
                 if kind == "created"
+                else "fail_open_approved"
+                if kind == "fail_open_approved"
                 else "pending_unverified"
                 if kind == "pending_unverified"
                 else "duplicate"
             ),
             "id": result.get("id"),
         }
-        if kind == "pending_unverified" and result.get("warning"):
+        if kind in ("pending_unverified", "fail_open_approved") and result.get("warning"):
             item["reason"] = str(result["warning"])[:500]
         upload_results.append(item)
         if primary is None:
@@ -473,6 +476,8 @@ def _job_to_dict(job: ReferenceHarvestJob) -> dict[str, Any]:
         "rejected_non_booth": error_log.count(NON_BOOTH_LOG_PREFIX),
         # Gangguan gateway (retryable) dari marker terpisah — bukan non-booth.
         "gateway_unavailable": error_log.count(GATEWAY_UNAVAILABLE_LOG_PREFIX),
+        # Admisi fail-open (info, bukan error) dari marker terpisah.
+        "fail_open_count": error_log.count(FAIL_OPEN_LOG_PREFIX),
         "duplicate_count": job.duplicate_count,
         "failed_count": job.failed_count,
         "error_log": job.error_log,

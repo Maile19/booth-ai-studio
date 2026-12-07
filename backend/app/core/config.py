@@ -112,6 +112,14 @@ class Settings(BaseSettings):
     # 20s memberi ruang untuk data-URI gambar + model 9Router yang dingin;
     # retry transien (1x) ditangani di vision_gateway agar total tetap bounded.
     vision_timeout_seconds: float = 20.0
+    # Fail-open saat Vision mati (override via env VISION_FAIL_OPEN_ON_OUTAGE):
+    # True = kandidat tetap masuk katalog (approved) tanpa verifikasi AI;
+    # False = perilaku ketat lama (upload pending_unverified, harvest/URL failed).
+    vision_fail_open_on_outage: bool = True
+    # Circuit breaker Vision (override via env VISION_CIRCUIT_BREAKER_*):
+    # buka setelah N gagal transien beruntun, cooldown detik sebelum probe.
+    vision_circuit_breaker_seconds: int = 120
+    vision_circuit_breaker_threshold: int = 2
 
     bg_removal_server_enabled: bool = False
     bg_removal_api_url: str | None = None

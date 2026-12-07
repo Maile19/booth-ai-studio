@@ -91,6 +91,7 @@ type HarvestJob = {
   rejected_count?: number;
   rejected_non_booth?: number;
   gateway_unavailable?: number;
+  fail_open_count?: number;
   duplicate_count?: number;
   failed_count?: number;
   created_at?: string | null;
@@ -100,7 +101,7 @@ type HarvestJob = {
 
 type UploadResultItem = {
   filename: string;
-  status: "created" | "duplicate" | "rejected_non_booth" | "pending_unverified" | "failed";
+  status: "created" | "duplicate" | "rejected_non_booth" | "pending_unverified" | "fail_open_approved" | "failed";
   reason?: string;
   id?: string;
 };
@@ -1475,7 +1476,8 @@ function HarvestControlDeck({
                   className={`font-bold ${
                     item.status === "created" || item.status === "duplicate"
                       ? "text-emerald-200"
-                      : item.status === "pending_unverified"
+                      : item.status === "pending_unverified" ||
+                          item.status === "fail_open_approved"
                         ? "text-amber-200"
                         : "text-rose-200"
                   }`}
@@ -1484,14 +1486,16 @@ function HarvestControlDeck({
                   <span> — </span>
                   <span>
                     {item.status === "created"
-                      ? "Diterima"
+                      ? "Diterima (terverifikasi Vision)"
                       : item.status === "duplicate"
                         ? "Duplikat"
                         : item.status === "rejected_non_booth"
                           ? "Ditolak (bukan booth pameran)"
                           : item.status === "pending_unverified"
                             ? "Pending — Vision tak terjangkau, perlu tinjauan"
-                            : "Gagal"}
+                            : item.status === "fail_open_approved"
+                              ? "Disetujui — Fail-Open (tanpa verifikasi Vision)"
+                              : "Gagal"}
                   </span>
                 </span>
                 {item.reason && (
@@ -1652,6 +1656,7 @@ function JobCard({ job }: { job: HarvestJob }) {
     ["rejected", "rej", job.rejected_count ?? 0],
     ["non-booth", "non-booth", job.rejected_non_booth ?? 0],
     ["gw-unavail", "gw-unavail", job.gateway_unavailable ?? 0],
+    ["fail-open", "fail-open", job.fail_open_count ?? 0],
     ["duplicate", "dup", job.duplicate_count ?? 0],
     ["failed", "fail", job.failed_count ?? 0],
   ];

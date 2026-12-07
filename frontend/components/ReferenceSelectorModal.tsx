@@ -208,7 +208,10 @@ export function ReferenceSelectorModal({
     const fromSlugs = (reference.category_slugs ?? []).filter(
       (slug) => slug !== primary && !styleBySlug[slug],
     );
-    const fromTags = (reference.style_tags ?? []).filter((tag) => tag !== primary);
+    // Marker audit internal tidak pernah tampil sebagai chip publik.
+    const fromTags = (reference.style_tags ?? []).filter(
+      (tag) => tag !== primary && tag !== "vision_bypassed",
+    );
     return Array.from(new Set([...fromSlugs, ...fromTags])).slice(0, 3);
   }
 

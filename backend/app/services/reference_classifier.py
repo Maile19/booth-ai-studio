@@ -280,6 +280,9 @@ NON_BOOTH_LOG_PREFIX = "[non_booth]"
 # Marker gangguan gateway (retryable); SENGAJA berbeda agar tidak mencemari
 # counter non-booth.
 GATEWAY_UNAVAILABLE_LOG_PREFIX = "[gateway_unavailable]"
+# Marker admisi fail-open (info, BUKAN error): kandidat diloloskan tanpa
+# verifikasi Vision saat gateway mati; dihitung terpisah di job dict.
+FAIL_OPEN_LOG_PREFIX = "[fail_open_unverified]"
 
 
 class NonBoothError(ValueError):
