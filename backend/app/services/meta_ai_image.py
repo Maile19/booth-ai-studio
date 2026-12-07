@@ -50,7 +50,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
 import httpx
@@ -130,6 +130,10 @@ class MetaImageResult:
     # True bila salah satu tahap jatuh ke text-only /images/generations.
     # Route wajib menampilkan warning eksplisit (tidak boleh silent).
     used_text_fallback: bool = False
+    # True bila mode "both" gagal di Tahap 2 sehingga output Tahap 1
+    # (sudut asli, sudah dikosongkan) yang dipersist. Route wajib
+    # mengembalikan status "partial" + warning eksplisit.
+    partial_pass1_fallback: bool = False
 
 
 def _redact(text: str | None, secret: str | None) -> str:
@@ -355,6 +359,47 @@ def build_pass2_frontview_prompt(
         "design. The second image is the same booth already emptied. "
         "Re-project the second image into one straight-on eye-level front "
         f"elevation: {specs}.{tail}"
+    )
+
+
+def build_frontview_from_raw_prompt(
+    *,
+    booth_width_cm: int,
+    booth_length_cm: int,
+    booth_height_cm: int,
+    booth_type: str,
+    caption: str | None = None,
+    category_slug: str | None = None,
+    primary_style_slug: str | None = None,
+    prompt_blueprint: str | None = None,
+    lighting_profile: str | None = None,
+) -> str:
+    """Prompt mode "front": satu-pass tampak depan dari referensi mentah.
+
+    Ringkas natural (~430 char): hapus isi + re-proyeksi front dalam satu
+    panggilan, untuk referensi yang sudah relatif bersih. `caption`/
+    `prompt_blueprint`/`lighting_profile` SENGAJA diabaikan.
+    """
+    style = _style_suffix(
+        category_slug=category_slug,
+        primary_style_slug=primary_style_slug,
+    )
+    spatial = BOOTH_TYPE_SPATIAL.get(
+        (booth_type or "").strip().lower(),
+        BOOTH_TYPE_SPATIAL["inline"],
+    )
+    specs = (
+        f"{int(booth_width_cm)}cm wide x {int(booth_length_cm)}cm "
+        f"deep x {int(booth_height_cm)}cm high, {spatial}"
+    )
+    return (
+        "Edit the attached exhibition booth photo into one straight-on "
+        "eye-level front elevation. Remove all people, furniture, products, "
+        "props and clutter, and replace every logo, brand name, letter, sign "
+        "and text with clean blank wall, fascia or panel material. Match the "
+        "original colors, materials, lighting and fascia design exactly: "
+        f"{specs}. Empty floor, blank brandless signage. Photorealistic, "
+        f"no text, no watermark.{style}"
     )
 
 
@@ -753,6 +798,82 @@ async def _run_single_pass(
     return png_bytes, kind, used_text_fallback
 
 
+async def _persist_canvas(
+    *, project_id: str, image_bytes: bytes
+) -> tuple[str, str, int | None, int | None]:
+    """Simpan kanvas PNG ke storage proyek; kembalikan (url, key, w, h)."""
+    try:
+        width: int | None = None
+        height: int | None = None
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            img.load()
+            width, height = img.size
+    except Exception:  # noqa: BLE001 - dimensi hanya metadata; magic sudah lolos
+        width, height = None, None
+    storage = get_storage()
+    key = f"projects/{project_id}/base_canvas/{uuid.uuid4().hex}.png"
+    image_url = await storage.save(key, image_bytes, "image/png")
+    return image_url, key, width, height
+
+
+async def _gate_final_output(
+    *,
+    reference_png: bytes,
+    image_bytes: bytes,
+    kind: str,
+    used_fallback: bool,
+    started: float,
+    timeout: float,
+    project_id: str,
+    pass_label: str,
+    rerun: Callable[[float], Awaitable[tuple[bytes, str, bool]]],
+) -> tuple[bytes, str, bool, float, bool]:
+    """Similarity gate generik: SATU retry bila output drift berat.
+
+    Mengembalikan (bytes, kind, fallback, skor, drift_retry). Skor tertinggi
+    menang; retry yang gagal TIDAK menggugurkan output utama yang sudah ada.
+    """
+    score = hist_corr(reference_png, image_bytes)
+    elapsed = time.perf_counter() - started
+    retry_timeout = (
+        compute_retry_timeout(elapsed, timeout)
+        if score < SIMILARITY_RETRY_THRESHOLD
+        else None
+    )
+    drift_retry = False
+    if retry_timeout is None:
+        return image_bytes, kind, used_fallback, score, drift_retry
+    logger.warning(
+        "Meta AI similarity gate | project=%s | histCorr=%.3f < %.2f | "
+        "elapsed=%.1fs | retry %s sekali (timeout=%.0fs)",
+        project_id, score, SIMILARITY_RETRY_THRESHOLD,
+        elapsed, pass_label, retry_timeout,
+    )
+    try:
+        retry_bytes, retry_kind, fb_retry = await rerun(retry_timeout)
+    except MetaAIError as exc:
+        logger.warning(
+            "Meta AI retry %s gagal (%s) — output utama dipakai | project=%s",
+            pass_label, exc.detail, project_id,
+        )
+        return image_bytes, kind, used_fallback, score, drift_retry
+    drift_retry = True
+    retry_score = hist_corr(reference_png, retry_bytes)
+    retry_wins = retry_score > score
+    first_score = score
+    if retry_wins:
+        image_bytes, kind, used_fallback, score = (
+            retry_bytes, retry_kind, fb_retry, retry_score,
+        )
+    logger.info(
+        "Meta AI similarity gate selesai | project=%s | "
+        "skor_utama=%.3f vs retry=%.3f | dipakai=%s",
+        project_id, first_score, retry_score,
+        "retry" if retry_wins else "utama",
+    )
+    return image_bytes, kind, used_fallback, score, drift_retry
+
+
 async def generate_empty_booth(
     *,
     reference_bytes: bytes,
@@ -767,18 +888,24 @@ async def generate_empty_booth(
     prompt_blueprint: str | None = None,
     lighting_profile: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    mode: str = "both",
 ) -> MetaImageResult:
-    """Generate booth kosong 2 tahap via muse-image-1.0 lalu persist ke storage.
+    """Generate booth kosong via muse-image-1.0 lalu persist ke storage.
 
-    Tahap 1: bersihkan isi DI TEMPAT (sudut asli); output TIDAK dipersist.
-    Tahap 2: re-proyeksi output Tahap 1 ke elevasi depan + spek proyek;
-    output final dipersist ke storage proyek.
+    Mode:
+      * "empty": Tahap 1 saja (bersihkan isi, sudut asli dipertahankan).
+      * "front": satu-pass tampak depan langsung dari referensi mentah.
+      * "both" (default): sekuensial Tahap 1 -> Tahap 2. Bila Tahap 2
+        gagal setelah Tahap 1 sukses, output Tahap 1 dipersist sebagai
+        fallback parsial (`partial_pass1_fallback=True`) alih-alih hilang.
 
-    Raise `MetaAIError` (tanpa secret, bertag `pass_no`) untuk SEMUA
-    kegagalan: auth, timeout, HTTP error, payload korup. Pemanggil
+    Raise `MetaAIError` (tanpa secret, bertag `pass_no`) untuk kegagalan
+    fatal: auth, timeout Tahap 1, HTTP error, payload korup. Pemanggil
     (`apply-reference`) wajib fallback non-destruktif — tidak pernah 5xx
     ke user akibat provider.
     """
+    if mode not in ("empty", "front", "both"):
+        raise MetaAIError(f"mode preprocessing tidak dikenal: {mode!r}")
     config = resolve_meta_config()
     if config is None:
         raise MetaAIError("MODEL_API_KEY belum dikonfigurasi")
@@ -790,13 +917,6 @@ async def generate_empty_booth(
     except MetaAIError as exc:
         exc.pass_no = 1
         raise
-    prompt1 = build_pass1_cleanup_prompt(
-        caption=caption,
-        category_slug=category_slug,
-        primary_style_slug=primary_style_slug,
-        prompt_blueprint=prompt_blueprint,
-        lighting_profile=lighting_profile,
-    )
     style_kwargs = dict(
         caption=caption,
         category_slug=category_slug,
@@ -804,123 +924,153 @@ async def generate_empty_booth(
         prompt_blueprint=prompt_blueprint,
         lighting_profile=lighting_profile,
     )
-    prompt2 = build_pass2_frontview_prompt(
-        booth_width_cm=booth_width_cm,
-        booth_length_cm=booth_length_cm,
-        booth_height_cm=booth_height_cm,
-        booth_type=booth_type,
-        layout="multi",
-        **style_kwargs,
-    )
-    prompt2_panel = build_pass2_frontview_prompt(
-        booth_width_cm=booth_width_cm,
-        booth_length_cm=booth_length_cm,
-        booth_height_cm=booth_height_cm,
-        booth_type=booth_type,
-        layout="dual_panel",
-        **style_kwargs,
-    )
 
     started = time.perf_counter()
+    partial_pass1_fallback = False
     try:
         async with _client(pass_timeout, transport) as client:
-            # --- Tahap 1: cleanup in-place (sudut asli dikunci). ---
-            pass1_bytes, _, fb1 = await _run_single_pass(
+            call = dict(
                 client=client, base_url=base_url, api_key=api_key,
-                model=model, prompt=prompt1,
-                images=[("reference.png", reference_png)],
-                pass_no=1, project_id=project_id,
+                model=model, project_id=project_id,
             )
-            # --- Tahap 2: re-proyeksi dengan referensi ganda. ---
-            try:
-                pass1_png = normalize_reference_png(pass1_bytes)
-            except MetaAIError as exc:
-                exc.pass_no = 1
-                raise
-            pass2_images = [
-                ("image1_original_reference.png", reference_png),
-                ("image2_cleaned_structure.png", pass1_png),
-            ]
-            image_bytes, kind, fb2 = await _run_single_pass(
-                client=client, base_url=base_url, api_key=api_key,
-                model=model, prompt=prompt2,
-                images=pass2_images,
-                pass_no=2, project_id=project_id,
-                dual_panel_retry=(reference_png, pass1_png, prompt2_panel),
-            )
-            # --- Similarity gate: SATU retry Tahap 2 bila output drift berat
-            # (halusinasi acak model) dan sisa budget waktu aman. Output
-            # dengan skor tertinggi yang disimpan; retry yang gagal TIDAK
-            # menggugurkan output utama yang sudah ada.
-            score = hist_corr(reference_png, image_bytes)
-            elapsed = time.perf_counter() - started
-            retry_timeout = (
-                compute_retry_timeout(elapsed, timeout)
-                if score < SIMILARITY_RETRY_THRESHOLD
-                else None
-            )
-            drift_retry = False
-            if retry_timeout is not None:
-                logger.warning(
-                    "Meta AI similarity gate | project=%s | histCorr=%.3f < %.2f | "
-                    "elapsed=%.1fs | retry Tahap 2 sekali (timeout=%.0fs)",
-                    project_id, score, SIMILARITY_RETRY_THRESHOLD,
-                    elapsed, retry_timeout,
+            if mode == "empty":
+                prompt1 = build_pass1_cleanup_prompt(**style_kwargs)
+                image_bytes, kind, fb = await _run_single_pass(
+                    **call, prompt=prompt1,
+                    images=[("reference.png", reference_png)],
+                    pass_no=1,
                 )
+
+                async def _rerun_empty(request_timeout: float):
+                    return await _run_single_pass(
+                        **call, prompt=prompt1,
+                        images=[("reference.png", reference_png)],
+                        pass_no=1, request_timeout=request_timeout,
+                    )
+
+                image_bytes, kind, fb, score, drift_retry = await _gate_final_output(
+                    reference_png=reference_png, image_bytes=image_bytes,
+                    kind=kind, used_fallback=fb, started=started,
+                    timeout=timeout, project_id=project_id,
+                    pass_label="Tahap 1", rerun=_rerun_empty,
+                )
+                used_text_fallback = bool(fb)
+            elif mode == "front":
+                prompt_front = build_frontview_from_raw_prompt(
+                    booth_width_cm=booth_width_cm,
+                    booth_length_cm=booth_length_cm,
+                    booth_height_cm=booth_height_cm,
+                    booth_type=booth_type,
+                    **style_kwargs,
+                )
+                image_bytes, kind, fb = await _run_single_pass(
+                    **call, prompt=prompt_front,
+                    images=[("reference.png", reference_png)],
+                    pass_no=2,
+                )
+
+                async def _rerun_front(request_timeout: float):
+                    return await _run_single_pass(
+                        **call, prompt=prompt_front,
+                        images=[("reference.png", reference_png)],
+                        pass_no=2, request_timeout=request_timeout,
+                    )
+
+                image_bytes, kind, fb, score, drift_retry = await _gate_final_output(
+                    reference_png=reference_png, image_bytes=image_bytes,
+                    kind=kind, used_fallback=fb, started=started,
+                    timeout=timeout, project_id=project_id,
+                    pass_label="front-view", rerun=_rerun_front,
+                )
+                used_text_fallback = bool(fb)
+            else:
+                prompt1 = build_pass1_cleanup_prompt(**style_kwargs)
+                prompt2 = build_pass2_frontview_prompt(
+                    booth_width_cm=booth_width_cm,
+                    booth_length_cm=booth_length_cm,
+                    booth_height_cm=booth_height_cm,
+                    booth_type=booth_type,
+                    layout="multi",
+                    **style_kwargs,
+                )
+                prompt2_panel = build_pass2_frontview_prompt(
+                    booth_width_cm=booth_width_cm,
+                    booth_length_cm=booth_length_cm,
+                    booth_height_cm=booth_height_cm,
+                    booth_type=booth_type,
+                    layout="dual_panel",
+                    **style_kwargs,
+                )
+                # --- Tahap 1: cleanup in-place (sudut asli dikunci). ---
+                pass1_bytes, _, fb1 = await _run_single_pass(
+                    **call, prompt=prompt1,
+                    images=[("reference.png", reference_png)],
+                    pass_no=1,
+                )
+                # --- Tahap 2: re-proyeksi dengan referensi ganda. ---
                 try:
-                    retry_bytes, retry_kind, fb2_retry = await _run_single_pass(
-                        client=client, base_url=base_url, api_key=api_key,
-                        model=model, prompt=prompt2,
+                    pass1_png = normalize_reference_png(pass1_bytes)
+                except MetaAIError as exc:
+                    exc.pass_no = 1
+                    raise
+                pass2_images = [
+                    ("image1_original_reference.png", reference_png),
+                    ("image2_cleaned_structure.png", pass1_png),
+                ]
+                try:
+                    image_bytes, kind, fb2 = await _run_single_pass(
+                        **call, prompt=prompt2,
                         images=pass2_images,
-                        pass_no=2, project_id=project_id,
+                        pass_no=2,
                         dual_panel_retry=(reference_png, pass1_png, prompt2_panel),
-                        request_timeout=retry_timeout,
                     )
                 except MetaAIError as exc:
+                    if exc.pass_no != 2:
+                        raise
+                    # Safeguard: Tahap 1 sudah sukses — persist hasilnya
+                    # sebagai fallback parsial alih-alih kehilangan semua.
                     logger.warning(
-                        "Meta AI retry Tahap 2 gagal (%s) — output utama dipakai | project=%s",
+                        "Meta AI Tahap 2 gagal (%s) — fallback parsial Tahap 1 dipakai | project=%s",
                         exc.detail, project_id,
                     )
+                    image_bytes, kind = pass1_bytes, "b64_json"
+                    score = hist_corr(reference_png, image_bytes)
+                    drift_retry = False
+                    used_text_fallback = bool(fb1)
+                    partial_pass1_fallback = True
                 else:
-                    drift_retry = True
-                    retry_score = hist_corr(reference_png, retry_bytes)
-                    retry_wins = retry_score > score
-                    first_score = score
-                    if retry_wins:
-                        image_bytes, kind, score, fb2 = (
-                            retry_bytes, retry_kind, retry_score, fb2_retry,
+
+                    async def _rerun_pass2(request_timeout: float):
+                        return await _run_single_pass(
+                            **call, prompt=prompt2,
+                            images=pass2_images,
+                            pass_no=2,
+                            dual_panel_retry=(reference_png, pass1_png, prompt2_panel),
+                            request_timeout=request_timeout,
                         )
-                    logger.info(
-                        "Meta AI similarity gate selesai | project=%s | "
-                        "skor_utama=%.3f vs retry=%.3f | dipakai=%s",
-                        project_id, first_score, retry_score,
-                        "retry" if retry_wins else "utama",
+
+                    image_bytes, kind, fb2, score, drift_retry = await _gate_final_output(
+                        reference_png=reference_png, image_bytes=image_bytes,
+                        kind=kind, used_fallback=fb2, started=started,
+                        timeout=timeout, project_id=project_id,
+                        pass_label="Tahap 2", rerun=_rerun_pass2,
                     )
+                    used_text_fallback = bool(fb1 or fb2)
     except MetaAIError:
         raise
     except Exception as exc:  # noqa: BLE001 - kontrak: selalu MetaAIError ke pemanggil
         raise MetaAIError(f"error tak terduga: {exc.__class__.__name__}") from exc
 
-    try:
-        width: int | None = None
-        height: int | None = None
-        with Image.open(io.BytesIO(image_bytes)) as img:
-            img.load()
-            width, height = img.size
-    except Exception:  # noqa: BLE001 - dimensi hanya metadata; magic sudah lolos
-        width, height = None, None
-
-    storage = get_storage()
-    key = f"projects/{project_id}/base_canvas/{uuid.uuid4().hex}.png"
-    image_url = await storage.save(key, image_bytes, "image/png")
+    image_url, key, width, height = await _persist_canvas(
+        project_id=project_id, image_bytes=image_bytes
+    )
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
-    used_text_fallback = bool(fb1 or fb2)
     logger.info(
-        "Meta AI base canvas ok (2 tahap) | project=%s | model=%s | kind=%s | "
-        "%dms | %dx%s | histCorr=%.3f | drift_retry=%s | text_fallback=%s",
-        project_id, model, kind, elapsed_ms, width or 0, height or 0,
-        score, drift_retry, used_text_fallback,
+        "Meta AI base canvas ok (%s) | project=%s | model=%s | kind=%s | "
+        "%dms | %dx%s | histCorr=%.3f | drift_retry=%s | text_fallback=%s | partial=%s",
+        mode, project_id, model, kind, elapsed_ms, width or 0, height or 0,
+        score, drift_retry, used_text_fallback, partial_pass1_fallback,
     )
     return MetaImageResult(
         image_url=image_url,
@@ -930,4 +1080,5 @@ async def generate_empty_booth(
         height=height,
         render_time_ms=elapsed_ms,
         used_text_fallback=used_text_fallback,
+        partial_pass1_fallback=partial_pass1_fallback,
     )

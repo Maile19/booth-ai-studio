@@ -75,9 +75,17 @@ class ProjectUpdate(BaseModel):
     light_ambience: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
+PreprocessMode = Literal["empty", "front", "both"]
+
+
 class ApplyReferencePayload(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     reference_id: str = Field(min_length=1, max_length=36)
+    mode: PreprocessMode = Field(
+        default="both",
+        description="empty: bersihkan isi (sudut asli); front: tampak depan "
+        "langsung; both: sekuensial keduanya (default, perilaku lama)",
+    )
 
 
 class ProjectDetail(ProjectRead):

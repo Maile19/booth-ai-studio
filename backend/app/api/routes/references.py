@@ -37,6 +37,59 @@ def _slug_match(slug_column, json_column, value: str):
     )
 
 
+# Stopword generik booth untuk pencarian bertingkat: token ini cocok di
+# mana-mana sehingga diabaikan pada Tier 1/2 (tetap dipakai di Tier 0).
+_SEARCH_STOPWORDS = frozenset({"booth", "booths", "exhibition", "trade", "show", "display", "stand", "stands"})
+
+# Kolom teks yang dicari oleh filter `q` (urutan stabil, superset kompatibel).
+_SEARCH_COLUMNS = (
+    CuratedReference.caption_text,
+    CuratedReference.category_slug,
+    CuratedReference.style_tags,
+    CuratedReference.prompt_blueprint,
+    CuratedReference.category_slugs,
+    CuratedReference.source_url,
+)
+
+
+def _significant_tokens(query: str) -> list[str]:
+    """Token bermakna dari query: lowercase, tanpa tanda baca tepi & stopword."""
+    tokens: list[str] = []
+    for raw in query.lower().split():
+        cleaned = raw.strip(".,;:\"'()[]")
+        if len(cleaned) > 1 and cleaned not in _SEARCH_STOPWORDS and cleaned not in tokens:
+            tokens.append(cleaned)
+    return tokens
+
+
+def _token_clause(token: str):
+    """Token cocok di kolom teks mana pun (OR)."""
+    return or_(*[column.ilike(f"%{token}%") for column in _SEARCH_COLUMNS])
+
+
+def _build_search_filter(q: str | None):
+    """Kembalikan (filter, rank_case) pencarian bertingkat untuk `q`.
+
+    Tier 0: frasa utuh (perilaku lama persis) -> rank 0.
+    Tier 1: SEMUA token bermakna hadir (AND) -> rank 1.
+    Tier 2: SALAH SATU token bermakna hadir (OR) -> rank 2.
+    Query satu token (atau tanpa token bermakna) identik byte-dengan-byte
+    dengan perilaku lama: himpunan hasil sama persis.
+    """
+    from sqlalchemy import and_, case
+
+    if not q:
+        return None, None
+    tier0 = or_(*[column.ilike(f"%{q}%") for column in _SEARCH_COLUMNS])
+    significant = _significant_tokens(q)
+    if not significant:
+        return tier0, None
+    tier1 = and_(*[_token_clause(token) for token in significant])
+    tier2 = or_(*[_token_clause(token) for token in significant])
+    rank = case((tier0, 0), (tier1, 1), else_=2)
+    return or_(tier0, tier1, tier2), rank
+
+
 def _build_filters(
     *,
     category_slug: str | None,
@@ -71,19 +124,17 @@ def _build_filters(
         filters.append(CuratedReference.lighting_profile == lighting_profile)
 
     if q:
-        like = f"%{q}%"
-        filters.append(
-            or_(
-                CuratedReference.caption_text.ilike(like),
-                CuratedReference.category_slug.ilike(like),
-                CuratedReference.style_tags.ilike(like),
-                CuratedReference.prompt_blueprint.ilike(like),
-                CuratedReference.category_slugs.ilike(like),
-                CuratedReference.source_url.ilike(like),
-            )
-        )
+        search_filter, _ = _build_search_filter(q)
+        if search_filter is not None:
+            filters.append(search_filter)
 
     return filters
+
+
+def _search_rank(q: str | None):
+    """Ekspresi ranking pencarian bertingkat (None bila tanpa/Tier-0 saja)."""
+    _, rank = _build_search_filter(q)
+    return rank
 
 
 async def _get_references(
@@ -114,12 +165,18 @@ async def _get_references(
 
     limit = max(1, min(100, limit))
     page = max(1, page)
+    rank = _search_rank(q)
+    ordering = (
+        (rank.asc(), CuratedReference.created_at.desc(), CuratedReference.id.desc())
+        if rank is not None
+        else (CuratedReference.created_at.desc(), CuratedReference.id.desc())
+    )
     result = await db.execute(
         select(CuratedReference)
         .where(*filters)
         .offset((page - 1) * limit)
         .limit(limit)
-        .order_by(CuratedReference.created_at.desc())
+        .order_by(*ordering)
     )
     items = result.scalars().all()
 

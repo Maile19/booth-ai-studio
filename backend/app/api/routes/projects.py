@@ -144,9 +144,12 @@ async def apply_reference(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> ProjectDetail:
-    """Terapkan referensi + generate base kanvas kosong 2 tahap via Meta AI.
+    """Terapkan referensi + generate base kanvas kosong via Meta AI.
 
-    Tiga kasus (selalu HTTP 200, tidak pernah 5xx akibat provider):
+    Mode preprocessing (`payload.mode`, default "both"): "empty" (Tahap 1
+    saja, sudut asli), "front" (satu-pass tampak depan), "both" (sekuensial).
+
+    Empat kasus (selalu HTTP 200, tidak pernah 5xx akibat provider):
       A. Tanpa MODEL_API_KEY  -> reference_id diupdate, base_canvas_url
          dikosongkan (referensi mentah tampil bersih), status skipped_no_key.
       B. Generate gagal       -> TIDAK ADA TULISAN SAMA SEKALI; kanvas lama
@@ -154,6 +157,8 @@ async def apply_reference(
          tahap-spesifik (Tahap 1 vs Tahap 2).
       C. Sukses               -> reference_id + base_canvas_url diupdate,
          status generated.
+      D. Parsial (mode both, Tahap 2 gagal setelah Tahap 1 sukses) ->
+         kanvas Tahap 1 disimpan, status partial + warning eksplisit.
     """
     from app.services.meta_ai_image import (
         MetaAIError,
@@ -236,6 +241,7 @@ async def apply_reference(
             primary_style_slug=reference.primary_style_slug,
             prompt_blueprint=reference.prompt_blueprint,
             lighting_profile=reference.lighting_profile,
+            mode=payload.mode,
         )
     except MetaAIError as exc:
         # --- Kasus B: KANVAS LAMA UTUH (tanpa commit apa pun).
@@ -274,16 +280,29 @@ async def apply_reference(
             warning="Generate booth kosong gagal — kanvas lama tidak diubah.",
         )
 
-    # --- Kasus C: sukses -> update referensi + base kanvas.
+    # --- Kasus C/D: sukses (penuh/parsial) -> update referensi + kanvas.
     project.reference_id = reference.id
     project.base_canvas_url = result.image_url
     await db.commit()
     await db.refresh(project)
     logger.info(
-        "apply-reference generated | project=%s | ref=%s | base=%s | %dms | text_fallback=%s",
+        "apply-reference generated | project=%s | ref=%s | base=%s | %dms | "
+        "text_fallback=%s | partial=%s",
         project_id, reference.id, result.storage_key, result.render_time_ms,
-        result.used_text_fallback,
+        result.used_text_fallback, result.partial_pass1_fallback,
     )
+    if result.partial_pass1_fallback:
+        # Kasus D: Tahap 2 gagal — kanvas Tahap 1 (sudut asli, sudah
+        # dikosongkan) TETAP disimpan; warning eksplisit, tidak silent.
+        return await _detail(
+            status="partial",
+            warning=(
+                "Tahap 2 gagal (menyusun tampak depan) — kanvas Tahap 1 "
+                "(sudut asli, sudah dikosongkan) disimpan. Silakan coba lagi "
+                "untuk tampak depan penuh."
+            ),
+            ref_url_override=reference.image_url,
+        )
     # Fallback text-only TIDAK BOLEH silent: beri warning eksplisit.
     warning = (
         "Mode gambar referensi tidak didukung endpoint — menggunakan mode teks "

@@ -375,3 +375,80 @@ def test_apply_reference_text_fallback_warns_explicitly(
         assert "mode teks" in (body["meta_ai_warning"] or "")
     finally:
         _cleanup_project_and_refs(client, auth_headers, db_path, project["id"], [ref.id])
+
+
+def test_apply_reference_partial_saves_pass1_with_warning(
+    client, auth_headers, monkeypatch, db_path
+):
+    """Mode both + Tahap 2 gagal: status partial, kanvas Tahap 1 tersimpan."""
+    monkeypatch.setattr(settings, "model_api_key", "test-key")
+
+    async def _fake_partial(**kwargs):
+        return MetaImageResult(
+            image_url="/media/projects/parsial/base-tahap1.png",
+            storage_key="projects/parsial/base-tahap1.png",
+            raw_payload_kind="b64_json",
+            partial_pass1_fallback=True,
+        )
+
+    monkeypatch.setattr(meta_ai_image, "generate_empty_booth", _fake_partial)
+    suffix = uuid.uuid4().hex[:8]
+    ref = _make_reference(db_path, suffix, with_file=True)
+    project = _make_project(client, auth_headers, f"Parsial {suffix}")
+    try:
+        response = client.post(
+            f"/api/projects/{project['id']}/apply-reference",
+            json={"reference_id": ref.id},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["meta_ai_status"] == "partial"
+        assert "Tahap 2 gagal" in (body["meta_ai_warning"] or "")
+        assert "Tahap 1" in (body["meta_ai_warning"] or "")
+        assert body["reference_id"] == ref.id
+        assert body["base_canvas_url"] == "/media/projects/parsial/base-tahap1.png"
+    finally:
+        _cleanup_project_and_refs(client, auth_headers, db_path, project["id"], [ref.id])
+
+
+def test_apply_reference_mode_passthrough_default_and_explicit(
+    client, auth_headers, monkeypatch, db_path
+):
+    """Mode default 'both' bila dihilangkan; 'empty'/'front' diteruskan utuh."""
+    monkeypatch.setattr(settings, "model_api_key", "test-key")
+    seen: list = []
+
+    async def _capture(**kwargs):
+        seen.append(kwargs.get("mode"))
+        return MetaImageResult(
+            image_url="/media/projects/mode/base.png",
+            storage_key="projects/mode/base.png",
+            raw_payload_kind="b64_json",
+        )
+
+    monkeypatch.setattr(meta_ai_image, "generate_empty_booth", _capture)
+    suffix = uuid.uuid4().hex[:8]
+    ref = _make_reference(db_path, suffix, with_file=True)
+    project = _make_project(client, auth_headers, f"Mode {suffix}")
+    try:
+        for payload, expected in (
+            ({"reference_id": ref.id}, "both"),
+            ({"reference_id": ref.id, "mode": "empty"}, "empty"),
+            ({"reference_id": ref.id, "mode": "front"}, "front"),
+        ):
+            response = client.post(
+                f"/api/projects/{project['id']}/apply-reference",
+                json=payload,
+                headers=auth_headers,
+            )
+            assert response.status_code == 200, response.text
+        assert seen == ["both", "empty", "front"]
+        bad = client.post(
+            f"/api/projects/{project['id']}/apply-reference",
+            json={"reference_id": ref.id, "mode": "diagonal"},
+            headers=auth_headers,
+        )
+        assert bad.status_code == 422
+    finally:
+        _cleanup_project_and_refs(client, auth_headers, db_path, project["id"], [ref.id])

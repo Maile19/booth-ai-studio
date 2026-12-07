@@ -24,6 +24,7 @@ from app.services.meta_ai_image import (
     SIMILARITY_RETRY_THRESHOLD,
     MetaAIError,
     build_dual_panel,
+    build_frontview_from_raw_prompt,
     build_pass1_cleanup_prompt,
     build_pass2_frontview_prompt,
     compute_retry_timeout,
@@ -454,26 +455,28 @@ def test_generate_pass2_multi_rejected_retries_dual_panel(monkeypatch):
     assert result.used_text_fallback is False
 
 
-def test_generate_pass2_timeout_does_not_retry_panel(monkeypatch):
-    """Timeout Tahap 2 fail-fast: tanpa retry panel, pass_no=2."""
+def test_generate_pass2_timeout_falls_back_to_pass1_partial(monkeypatch):
+    """Timeout Tahap 2: tanpa retry panel, output Tahap 1 dipersist parsial."""
     _with_key(monkeypatch)
+    pass1 = _png_bytes(color=(99, 11, 55), size=(640, 480))
     calls = {"n": 0}
 
     def _handler(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
         if calls["n"] == 1:
-            return httpx.Response(200, json={"data": [{"b64_json": _b64(_png_bytes())}]})
+            return httpx.Response(200, json={"data": [{"b64_json": _b64(pass1)}]})
         raise httpx.TimeoutException("read timeout", request=request)
 
-    with pytest.raises(MetaAIError) as excinfo:
-        _run(
-            generate_empty_booth(
-                **_generate_kwargs(project_id="proj-t2"),
-                transport=httpx.MockTransport(_handler),
-            )
+    result = _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-t2"),
+            transport=httpx.MockTransport(_handler),
         )
-    assert excinfo.value.pass_no == 2
+    )
     assert calls["n"] == 2
+    assert result.partial_pass1_fallback is True
+    stored = Path(settings.storage_local_root) / result.storage_key
+    assert stored.read_bytes() == pass1
 
 
 def test_generate_edits_url_downloads_and_persists(monkeypatch):
@@ -573,29 +576,52 @@ def test_generate_no_fallback_on_timeout(monkeypatch):
     assert excinfo.value.pass_no == 1
 
 
-def test_generate_pass2_failure_tags_stage2_and_persists_nothing(monkeypatch):
+def test_generate_pass2_failure_persists_pass1_as_partial(monkeypatch):
+    """Mode both: Tahap 2 gagal setelah Tahap 1 sukses -> fallback parsial Tahap 1."""
     _with_key(monkeypatch)
-    before = set(Path(settings.storage_local_root).rglob("*"))
+    pass1 = _png_bytes(color=(11, 222, 33), size=(640, 480))
     calls = {"n": 0}
 
     def _handler(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
         if calls["n"] == 1:
-            return httpx.Response(200, json={"data": [{"b64_json": _b64(_png_bytes())}]})
+            return httpx.Response(200, json={"data": [{"b64_json": _b64(pass1)}]})
         return httpx.Response(500, text="tahap 2 meledak")
+
+    result = _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-stage2"),
+            transport=httpx.MockTransport(_handler),
+        )
+    )
+    assert calls["n"] == 2
+    assert result.partial_pass1_fallback is True
+    assert result.used_text_fallback is False
+    stored = Path(settings.storage_local_root) / result.storage_key
+    assert stored.is_file()
+    assert stored.read_bytes() == pass1
+    assert (result.width, result.height) == (640, 480)
+
+
+def test_generate_pass1_failure_still_raises_without_persist(monkeypatch):
+    """Tahap 1 gagal -> raise (tidak ada output parsial yang bisa disimpan)."""
+    _with_key(monkeypatch)
+    before = set(Path(settings.storage_local_root).rglob("*"))
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="tahap 1 meledak")
 
     with pytest.raises(MetaAIError) as excinfo:
         _run(
             generate_empty_booth(
-                **_generate_kwargs(project_id="proj-stage2"),
+                **_generate_kwargs(project_id="proj-stage1"),
                 transport=httpx.MockTransport(_handler),
             )
         )
-    assert excinfo.value.pass_no == 2
+    assert excinfo.value.pass_no == 1
     assert excinfo.value.status_code == 500
-    assert calls["n"] == 2
     after = set(Path(settings.storage_local_root).rglob("*"))
-    assert after == before  # output Tahap 1 tidak pernah dipersist
+    assert after == before
 
 
 def test_generate_rejects_corrupt_b64(monkeypatch):
@@ -977,3 +1003,126 @@ def test_configure_booth_logging_idempotent_single_handler():
         booth.handlers = saved_handlers
         booth.setLevel(saved_level)
         booth.propagate = saved_propagate
+
+
+# --------------------------------------------------------------------------- #
+# Mode preprocessing: empty / front / both + prompt front-from-raw            #
+# --------------------------------------------------------------------------- #
+
+
+def test_build_frontview_from_raw_prompt_specs_and_style():
+    prompt = build_frontview_from_raw_prompt(
+        booth_width_cm=300,
+        booth_length_cm=600,
+        booth_height_cm=250,
+        booth_type="corner",
+        caption="Tech booth",
+        category_slug="tech_futuristic",
+        primary_style_slug="tech_futuristic",
+        prompt_blueprint="LED wall, glossy floor",
+        lighting_profile="neon_futuristic",
+    )
+    lowered = prompt.lower()
+    assert "300cm wide x 600cm deep x 250cm high" in prompt
+    assert "open on the front and one side" in lowered
+    assert "straight-on eye-level front elevation" in lowered
+    assert "remove all people" in lowered
+    assert "replace every logo" in lowered
+    assert "empty floor" in lowered
+    assert "blank brandless signage" in lowered
+    assert len(prompt) <= 540  # ringkas (prompt lama >1500 char)
+    assert "negative:" not in lowered
+    assert "@image" not in lowered
+    assert "LED wall" not in prompt
+    assert "tech futuristic" in lowered
+
+
+def test_generate_mode_empty_single_pass_persists_cleanup(monkeypatch):
+    """Mode empty: SATU panggilan Tahap 1 (sudut asli), tanpa Tahap 2."""
+    _with_key(monkeypatch)
+    pass1 = _png_bytes(color=(200, 40, 40), size=(800, 600))
+    bodies: list[bytes] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.content)
+        return httpx.Response(200, json={"data": [{"b64_json": _b64(pass1)}]})
+
+    result = _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-empty"),
+            transport=httpx.MockTransport(_handler),
+            mode="empty",
+        )
+    )
+    assert len(bodies) == 1
+    assert b"in place" in bodies[0]
+    assert b"front elevation" not in bodies[0]
+    assert result.partial_pass1_fallback is False
+    assert result.image_url.startswith("/media/projects/proj-empty/base_canvas/")
+    assert (result.width, result.height) == (800, 600)
+    stored = Path(settings.storage_local_root) / result.storage_key
+    assert stored.read_bytes() == pass1
+
+
+def test_generate_mode_front_single_pass_persists_frontview(monkeypatch):
+    """Mode front: SATU panggilan front-view dari referensi mentah."""
+    _with_key(monkeypatch)
+    front = _png_bytes(color=(40, 200, 90), size=(1024, 768))
+    bodies: list[bytes] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.content)
+        return httpx.Response(200, json={"data": [{"b64_json": _b64(front)}]})
+
+    result = _run(
+        generate_empty_booth(
+            **_generate_kwargs(project_id="proj-front"),
+            transport=httpx.MockTransport(_handler),
+            mode="front",
+        )
+    )
+    assert len(bodies) == 1
+    assert bodies[0].count(b'name="image"') == 1  # satu gambar referensi
+    assert b"front elevation" in bodies[0]
+    assert b"300cm wide x 300cm deep x 250cm high" in bodies[0]
+    assert result.partial_pass1_fallback is False
+    assert (result.width, result.height) == (1024, 768)
+    stored = Path(settings.storage_local_root) / result.storage_key
+    assert stored.read_bytes() == front
+
+
+def test_generate_mode_front_failure_tags_pass2(monkeypatch):
+    """Mode front gagal: pass_no=2 agar warning rute menyebut tampak depan."""
+    _with_key(monkeypatch)
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="front meledak")
+
+    with pytest.raises(MetaAIError) as excinfo:
+        _run(
+            generate_empty_booth(
+                **_generate_kwargs(project_id="proj-front-fail"),
+                transport=httpx.MockTransport(_handler),
+                mode="front",
+            )
+        )
+    assert excinfo.value.pass_no == 2
+
+
+def test_generate_invalid_mode_rejected_without_http(monkeypatch):
+    _with_key(monkeypatch)
+    calls = {"n": 0}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(200, json={"data": [{"b64_json": _b64(_png_bytes())}]})
+
+    with pytest.raises(MetaAIError, match="mode preprocessing tidak dikenal"):
+        _run(
+            generate_empty_booth(
+                **_generate_kwargs(project_id="proj-badmode"),
+                transport=httpx.MockTransport(_handler),
+                mode="diagonal",
+            )
+        )
+    assert calls["n"] == 0
