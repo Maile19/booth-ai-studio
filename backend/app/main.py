@@ -2,7 +2,10 @@
 
 Aturan keras [00]: tidak ada model AI lokal di VPS ini; semua inferensi lewat API eksternal.
 """
+import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import AsyncGenerator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,12 +13,36 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import ai, assets, auth, health, placements, projects, references, admin, webhooks, taxonomy, admin_taxonomy
 from app.core.config import settings
+from app.services.reference_jobs import reconcile_orphaned_jobs
+
+logger = logging.getLogger("booth.main")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    """Rekonsiliasi job harvest yatim (queued/running) saat boot.
+
+    Tanpa ini, job yang terputus restart akan tetap 'running' di SQLite dan
+    menjebak frontend pada polling 4 detik selamanya. Fail-safe: kegagalan
+    rekonsiliasi hanya dilog, tidak menggagalkan startup.
+    """
+    try:
+        reconciled = await reconcile_orphaned_jobs()
+        if reconciled:
+            logger.warning(
+                "startup: %d job harvest yatim ditandai failed", reconciled
+            )
+    except Exception:  # noqa: BLE001 - startup tidak pernah boleh gagal berkat ini
+        logger.exception("startup: rekonsiliasi job harvest yatim gagal")
+    yield
+
 
 app = FastAPI(
     title=settings.app_name,
     version=settings.version,
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

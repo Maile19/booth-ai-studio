@@ -1541,9 +1541,15 @@ type JobMonitorProps = {
   hasActiveJob: boolean;
   onRefresh: () => void;
   refreshing: boolean;
+  onCleanup: () => void;
+  cleaning: boolean;
 };
 
-function JobMonitor({ jobs, loading, error, hasActiveJob, onRefresh, refreshing }: JobMonitorProps) {
+function JobMonitor({ jobs, loading, error, hasActiveJob, onRefresh, refreshing, onCleanup, cleaning }: JobMonitorProps) {
+  const finishedCount = useMemo(
+    () => jobs.filter((job) => job.status === "completed" || job.status === "failed").length,
+    [jobs],
+  );
   const sorted = useMemo(() => {
     return [...jobs].sort((a, b) => {
       const left = a.created_at ? new Date(a.created_at).getTime() : 0;
@@ -1558,7 +1564,7 @@ function JobMonitor({ jobs, loading, error, hasActiveJob, onRefresh, refreshing 
       title="Live Harvest Job Monitor"
       subtitle="Poll otomatis 4 detik hanya saat ada job queued/running. Grid moderasi menyegarkan sendiri saat job selesai."
       action={
-        <div className="flex items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-semibold ${
               hasActiveJob
@@ -1576,7 +1582,21 @@ function JobMonitor({ jobs, loading, error, hasActiveJob, onRefresh, refreshing 
             className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[10px] font-semibold text-slate-300 transition hover:border-cyan-300/40 hover:text-white disabled:opacity-50"
           >
             <Icon name="refresh" className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            Refresh
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={onCleanup}
+            disabled={cleaning || finishedCount === 0}
+            translate="no"
+            className="notranslate inline-flex items-center gap-1.5 rounded-full border border-rose-300/25 bg-rose-400/[0.06] px-3 py-1.5 text-[10px] font-semibold text-rose-200 transition hover:bg-rose-400/15 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {cleaning ? (
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-rose-300/30 border-t-rose-100" />
+            ) : (
+              <Icon name="trash" className="h-3.5 w-3.5" />
+            )}
+            <span>{cleaning ? "Menghapus…" : "Bersihkan Riwayat"}</span>
           </button>
         </div>
       }
@@ -2596,7 +2616,26 @@ function ReferenceHarvesterPanelView() {
     }
   }, [loadJobs]);
 
+  const [cleaningJobs, setCleaningJobs] = useState(false);
+  const handleCleanupJobs = useCallback(async () => {
+    const confirmed = window.confirm(
+      "Hapus semua riwayat harvest job yang sudah selesai? Job aktif tidak terpengaruh.",
+    );
+    if (!confirmed) return;
+    setCleaningJobs(true);
+    try {
+      await apiDelete("/admin/references/harvest-jobs");
+      await loadJobs();
+      consoleState.pushToast("success", "Riwayat dibersihkan", "Job selesai dihapus dari riwayat.");
+    } catch (err) {
+      consoleState.pushToast("error", "Gagal membersihkan riwayat", errorMessage(err));
+    } finally {
+      setCleaningJobs(false);
+    }
+  }, [consoleState, loadJobs]);
+
   const hasActiveJob = jobs.some(isActiveJob);
+  const activeJobsCount = jobs.filter(isActiveJob).length;
 
   return (
     <div className="w-full min-w-0 max-w-full space-y-6 overflow-x-clip">
@@ -2626,11 +2665,23 @@ function ReferenceHarvesterPanelView() {
               <span> referensi</span>
             </span>
             <span
-              className="notranslate rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[10px] text-slate-300"
+              className={`notranslate rounded-full border px-3 py-1.5 text-[10px] ${
+                activeJobsCount > 0
+                  ? "border-cyan-300/30 bg-cyan-400/10 text-cyan-100"
+                  : "border-white/10 bg-white/[0.04] text-slate-300"
+              }`}
               translate="no"
             >
-              <span>{loadingJobs ? "…" : jobs.length}</span>
-              <span> pekerjaan</span>
+              {loadingJobs ? (
+                <span>…</span>
+              ) : (
+                <>
+                  <span>{activeJobsCount}</span>
+                  <span> aktif · </span>
+                  <span>{jobs.length}</span>
+                  <span> riwayat</span>
+                </>
+              )}
             </span>
             <button
               type="button"
@@ -2670,6 +2721,8 @@ function ReferenceHarvesterPanelView() {
         hasActiveJob={hasActiveJob}
         onRefresh={handleRefreshJobs}
         refreshing={refreshingJobs}
+        onCleanup={handleCleanupJobs}
+        cleaning={cleaningJobs}
       />
 
       <ModerationGrid

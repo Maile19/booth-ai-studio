@@ -8,7 +8,7 @@ from app.core.config import settings
 from app.db.session import get_db, AsyncSessionLocal
 from app.api.routes.auth import get_current_admin
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from app.storage import get_storage
 from app.db.models import (
     AiModelLora,
@@ -262,6 +262,27 @@ async def update_reference(
     await db.commit()
     await db.refresh(ref)
     return _to_reference(ref)
+
+
+# Harus terdaftar sebelum DELETE /references/{ref_id} agar "/references/harvest-jobs"
+# tidak ditangkap sebagai ref_id="harvest-jobs".
+@router.delete("/references/harvest-jobs")
+async def delete_finished_harvest_jobs(db: AsyncSession = Depends(get_db)):
+    """Hapus manual riwayat job selesai (completed/failed) saja.
+
+    Baris aktif (queued/running) tidak pernah disentuh. Mengembalikan
+    jumlah baris yang dihapus.
+    """
+    deleted = (
+        await db.execute(
+            delete(ReferenceHarvestJob).where(
+                ReferenceHarvestJob.status.in_(("completed", "failed"))
+            )
+        )
+    ).rowcount
+    await db.commit()
+    logger.info("cleanup manual: %d job selesai dihapus", int(deleted or 0))
+    return {"deleted": int(deleted or 0)}
 
 
 @router.delete("/references/{ref_id}")

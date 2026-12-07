@@ -10,15 +10,87 @@ from __future__ import annotations
 
 import logging
 import traceback
+from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.db.models import ReferenceCategory, ReferenceHarvestJob
 from app.db.session import AsyncSessionLocal
 from app.services import reference_harvester
 
 logger = logging.getLogger("booth.reference_jobs")
+
+# Baris yatim (queued/running saat restart) ditandai gagal saat startup.
+INTERRUPT_ERROR = "Job interrupted: backend service restarted while job was in progress."
+# Batas retensi job selesai di tabel; sisanya di-prune otomatis.
+FINISHED_JOB_RETENTION = 50
+# Batas error_log selaras dengan _bump / penanda kegagalan job.
+_ERROR_LOG_LIMIT = 4000
+
+
+def _utc_now_naive() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+async def reconcile_orphaned_jobs() -> int:
+    """Tandai job yatim (queued/running) menjadi failed saat startup.
+
+    Mengembalikan jumlah job yang direkonsiliasi. Aman dipanggil saat boot:
+    fail-safe dengan log, tidak boleh menggagalkan startup aplikasi.
+    """
+    async with AsyncSessionLocal() as db:
+        orphaned = (
+            await db.scalars(
+                select(ReferenceHarvestJob).where(
+                    ReferenceHarvestJob.status.in_(("queued", "running"))
+                )
+            )
+        ).all()
+        for job in orphaned:
+            job.status = "failed"
+            job.updated_at = _utc_now_naive()
+            prefix = job.error_log or ""
+            job.error_log = (prefix + f"\n- {INTERRUPT_ERROR}")[-_ERROR_LOG_LIMIT:]
+        if orphaned:
+            await db.commit()
+            logger.warning(
+                "rekonsiliasi startup: %d job yatim ditandai failed", len(orphaned)
+            )
+        return len(orphaned)
+
+
+async def prune_finished_jobs(limit: int = FINISHED_JOB_RETENTION) -> int:
+    """Hapus job selesai tertua di luar `limit` terakhir (completed/failed saja).
+
+    Baris aktif (queued/running) tidak pernah diprune. Mengembalikan jumlah
+    baris yang dihapus.
+    """
+    async with AsyncSessionLocal() as db:
+        keep_ids = (
+            await db.scalars(
+                select(ReferenceHarvestJob.id)
+                .where(ReferenceHarvestJob.status.in_(("completed", "failed")))
+                .order_by(ReferenceHarvestJob.created_at.desc(), ReferenceHarvestJob.id.desc())
+                .limit(limit)
+            )
+        ).all()
+        stmt = delete(ReferenceHarvestJob).where(
+            ReferenceHarvestJob.status.in_(("completed", "failed")),
+            ReferenceHarvestJob.id.notin_(set(keep_ids)),
+        ) if keep_ids else None
+        deleted = 0
+        if stmt is not None:
+            result = await db.execute(stmt)
+            deleted = int(result.rowcount or 0)
+            await db.commit()
+        if deleted:
+            logger.info(
+                "prune retensi job selesai: %d baris dihapus (menyiapkan %d terakhir)",
+                deleted,
+                limit,
+            )
+        return deleted
 
 
 async def _update_job(job_id: str, **values: Any) -> None:
@@ -144,3 +216,8 @@ async def run_reference_job(
             status="failed",
             error_log=(traceback.format_exc() or "unknown error")[-4000:],
         )
+    # Retensi: jaga tabel tetap kecil; kegagalan prune tidak boleh gagal job.
+    try:
+        await prune_finished_jobs()
+    except Exception:  # noqa: BLE001
+        logger.exception("prune retensi job selesai gagal untuk job %s", job_id)
