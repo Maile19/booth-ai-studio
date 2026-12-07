@@ -488,7 +488,7 @@ export function ReferenceSelectorModal({
                         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#05050A]/65 px-4 text-center backdrop-blur-sm">
                           <span className="h-5 w-5 animate-spin rounded-full border-2 border-cyan-300/30 border-t-cyan-100" />
                           <span className="text-[11px] font-semibold text-cyan-100">
-                            Menghasilkan base booth kosong menghadap depan…
+                            Memproses 2 tahap: membersihkan isi booth &amp; menyusun tampak depan…
                           </span>
                         </div>
                       )}
@@ -518,7 +518,7 @@ export function ReferenceSelectorModal({
                             : "border-cyan-300/20 bg-cyan-400/10 text-cyan-200 group-hover:border-cyan-200/50 group-hover:bg-cyan-400/20"
                         }`}
                       >
-                        {applyingId === reference.id ? "⏳ Menghasilkan base kosong…" : "Terapkan Referensi"}
+                        {applyingId === reference.id ? "⏳ Memproses 2 tahap…" : "Terapkan Referensi"}
                       </span>
                     </div>
                   </article>

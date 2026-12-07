@@ -1,19 +1,25 @@
 """Provider Meta AI `muse-image-1.0` untuk generate base kanvas kosong.
 
 Dipakai SATU jalur: `POST /projects/{id}/apply-reference`. Saat user memilih
-referensi (sudut kamera apa pun), modul ini memanggil
-`POST {META_AI_BASE_URL}/images/edits` dengan gambar referensi sebagai input
-visual dan mengembalikan booth kosong menghadap depan yang langsung dipersist
-ke storage proyek via `get_storage().save()`.
+referensi (sudut kamera apa pun), modul ini menjalankan pipeline DUA TAHAP
+sequential via `POST {META_AI_BASE_URL}/images/edits`:
+  * Tahap 1: hapus furnitur/produk/orang/logo DI TEMPAT, kunci sudut kamera
+    asli; output = booth kosong PNG dalam sudut asli (tidak dipersist).
+  * Tahap 2: re-proyeksi output Tahap 1 menjadi elevasi depan lurus eye-level,
+    sinkron dimensi + tipe bukaan proyek; output dipersist ke storage proyek
+    via `get_storage().save()`.
 
 Aturan keras:
   * `MODEL_API_KEY` tidak pernah dilog/dicetak; semua pesan error di-redact.
-  * Referensi `.webp` dinormalisasi ke PNG via Pillow sebelum dikirim.
+  * Referensi `.webp` dinormalisasi ke PNG via Pillow sebelum dikirim; output
+    Tahap 1 dinormalisasi ulang sebelum masuk Tahap 2.
   * Respons `b64_json` maupun signed `url` SELALU diunduh/decode lalu
     disimpan ke storage lokal proyek — URL signed tidak pernah disimpan utuh
     agar kanvas tidak kedaluwarsa.
   * Fallback `/images/generations` hanya untuk error endpoint/media yang tidak
-    didukung (404/405/415/422). Error auth (401/403) dan timeout fail-fast.
+    didukung (404/405/415/422), per tahap. Error auth (401/403) dan timeout
+    fail-fast. Budget timeout total dibagi dua tahap (lihat split_pass_timeout)
+    agar selalu di bawah proxy_read_timeout Nginx 180s.
 """
 from __future__ import annotations
 
@@ -61,12 +67,23 @@ BOOTH_TYPE_SPATIAL: dict[str, str] = {
 
 
 class MetaAIError(RuntimeError):
-    """Kegagalan provider Meta AI; `detail` sudah aman untuk log (tanpa secret)."""
+    """Kegagalan provider Meta AI; `detail` sudah aman untuk log (tanpa secret).
 
-    def __init__(self, detail: str, *, status_code: int | None = None) -> None:
+    `pass_no` menandai tahap pipeline yang gagal (1 atau 2); None = di luar
+    tahap (mis. kunci hilang, referensi invalid) — kompatibel mundur.
+    """
+
+    def __init__(
+        self,
+        detail: str,
+        *,
+        status_code: int | None = None,
+        pass_no: int | None = None,
+    ) -> None:
         super().__init__(f"meta-ai: {detail}")
         self.detail = detail
         self.status_code = status_code
+        self.pass_no = pass_no
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +132,20 @@ def resolve_meta_config() -> tuple[str, str, str, float] | None:
         timeout = 150.0
     timeout = max(10.0, min(170.0, timeout))
     return base_url, api_key, model, timeout
+
+
+def split_pass_timeout(total_timeout: float) -> float:
+    """Bagi budget timeout total untuk SATU tahap pipeline (dua tahap sequential).
+
+    `min(75.0, total / 2)` (bawah 5s): default total 150s -> 75s per tahap,
+    sehingga Tahap 1 + Tahap 2 (+ overhead normalisasi/persist ~2s) selalu
+    di bawah proxy_read_timeout Nginx 180s. Fungsi murni agar mudah diuji.
+    """
+    try:
+        total = float(total_timeout)
+    except (TypeError, ValueError):
+        total = 150.0
+    return max(5.0, min(75.0, total / 2.0))
 
 
 def _check_image_magic(data: bytes) -> str:
@@ -185,7 +216,59 @@ async def load_reference_bytes(image_url: str | None) -> bytes | None:
     return None
 
 
-def build_empty_booth_prompt(
+def _style_line(
+    *,
+    caption: str | None = None,
+    category_slug: str | None = None,
+    primary_style_slug: str | None = None,
+    prompt_blueprint: str | None = None,
+    lighting_profile: str | None = None,
+) -> str:
+    """Fragmen DNA gaya referensi yang dipakai bersama kedua prompt tahap."""
+    style_bits = [bit for bit in (primary_style_slug, category_slug) if bit]
+    line = f"Reference style cues: {', '.join(style_bits)}. " if style_bits else ""
+    if caption:
+        line += f"Reference caption: {caption.strip()[:300]}. "
+    if prompt_blueprint:
+        line += f"Reference visual blueprint: {prompt_blueprint.strip()[:600]}. "
+    if lighting_profile:
+        line += f"Reference lighting ambiance: {lighting_profile.strip()[:200]}. "
+    return line
+
+
+def build_pass1_cleanup_prompt(
+    *,
+    caption: str | None = None,
+    category_slug: str | None = None,
+    primary_style_slug: str | None = None,
+    prompt_blueprint: str | None = None,
+    lighting_profile: str | None = None,
+) -> str:
+    """Prompt Tahap 1: hapus isi DI TEMPAT, kunci sudut kamera asli (tanpa dimensi)."""
+    style_line = _style_line(
+        caption=caption,
+        category_slug=category_slug,
+        primary_style_slug=primary_style_slug,
+        prompt_blueprint=prompt_blueprint,
+        lighting_profile=lighting_profile,
+    )
+    return (
+        "Edit the attached exhibition booth photo IN PLACE. Remove 100% of movable "
+        "interior items: tables, chairs, counters, display products and merchandise, "
+        "racks, brochures, loose screens, props, people, staff and visitors, and ALL "
+        "third-party logos and text. Reconstruct the emptied areas plausibly. "
+        "STRICTLY LOCK the exact original camera angle, perspective, viewpoint, "
+        "structural geometry, wall/floor/ceiling layout, materials, colors, and "
+        "lighting — DO NOT rotate, reframe, or re-project the view in any way. "
+        f"{style_line}"
+        "Output a clean, empty booth in the IDENTICAL viewpoint as the input. "
+        "Photorealistic, no text, no watermark. "
+        "Negative: furniture, people, logos, text, changed camera angle, reframed "
+        "composition, new walls, new openings, collage."
+    )
+
+
+def build_pass2_frontview_prompt(
     *,
     booth_width_cm: int,
     booth_length_cm: int,
@@ -197,30 +280,25 @@ def build_empty_booth_prompt(
     prompt_blueprint: str | None = None,
     lighting_profile: str | None = None,
 ) -> str:
-    """Susun prompt generate booth kosong dari DNA referensi + spek proyek."""
-    style_bits = [bit for bit in (primary_style_slug, category_slug) if bit]
-    style_line = f"Reference style cues: {', '.join(style_bits)}. " if style_bits else ""
-    if caption:
-        style_line += f"Reference caption: {caption.strip()[:300]}. "
-    if prompt_blueprint:
-        style_line += f"Reference visual blueprint: {prompt_blueprint.strip()[:600]}. "
-    if lighting_profile:
-        style_line += f"Reference lighting ambiance: {lighting_profile.strip()[:200]}. "
+    """Prompt Tahap 2: re-proyeksi booth kosong Tahap 1 ke elevasi depan + spek proyek."""
+    style_line = _style_line(
+        caption=caption,
+        category_slug=category_slug,
+        primary_style_slug=primary_style_slug,
+        prompt_blueprint=prompt_blueprint,
+        lighting_profile=lighting_profile,
+    )
     spatial = BOOTH_TYPE_SPATIAL.get(
         (booth_type or "").strip().lower(),
         BOOTH_TYPE_SPATIAL["inline"],
     )
     return (
-        "Transform the attached exhibition booth reference photo into a clean empty "
-        "basic exhibition booth. Output a straight-on, eye-level, centered front "
-        "elevation view ONLY (frontal, symmetrical left-right, no perspective angle). "
+        "Re-project the attached CLEAN EMPTY booth image into a straight-on, "
+        "eye-level, centered front elevation view ONLY (orthographic straight-on "
+        "front elevation, flat horizontal floor baseline, vertical walls parallel "
+        "to frame edges). Faithfully preserve every architectural structure, "
+        "material, color palette, and lighting detail from the input. "
         f"{style_line}"
-        "Preserve the reference's theme, color palette, architectural structure, "
-        "materials, and lighting ambiance. "
-        "Remove 100% of interior items: tables, chairs, counters, display products, "
-        "racks, screens, props, people and visitors, and ALL third-party logos and "
-        "text. Keep only the empty booth shell: fascia/header, backdrop and partition "
-        "walls, flooring, and ceiling/rigging. "
         f"Project specifications: {int(booth_width_cm)}cm wide x {int(booth_length_cm)}cm "
         f"deep x {int(booth_height_cm)}cm high. {spatial}. "
         "Proportions balanced to those dimensions. Photorealistic architectural "
@@ -339,16 +417,75 @@ async def _post_generations(
     )
 
 
-def _raise_for_status(resp: httpx.Response, *, endpoint: str, api_key: str) -> Any:
+def _raise_for_status(
+    resp: httpx.Response, *, endpoint: str, api_key: str, pass_no: int | None = None
+) -> Any:
     if resp.status_code in {200, 201}:
         try:
             return resp.json()
         except ValueError as exc:
-            raise MetaAIError(f"{endpoint}: respons bukan JSON") from exc
+            raise MetaAIError(f"{endpoint}: respons bukan JSON", pass_no=pass_no) from exc
     raise MetaAIError(
         f"{endpoint}: HTTP {resp.status_code}: {_redact(resp.text, api_key)}",
         status_code=resp.status_code,
+        pass_no=pass_no,
     )
+
+
+async def _run_single_pass(
+    *,
+    client: httpx.AsyncClient,
+    base_url: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    input_png: bytes,
+    pass_no: int,
+    project_id: str,
+) -> tuple[bytes, str]:
+    """Jalankan SATU tahap edits (multipart) + fallback generations + ekstrak bytes.
+
+    Mengembalikan (png_bytes_terverifikasi, kind). Semua kegagalan raise
+    `MetaAIError` bertag `pass_no` agar pemanggil tahu tahap mana yang gagal.
+    """
+    label = f"Tahap {pass_no}"
+    try:
+        resp = await _post_edits(
+            client=client, base_url=base_url, api_key=api_key,
+            model=model, prompt=prompt, reference_png=input_png,
+        )
+    except (httpx.TimeoutException, httpx.HTTPError) as exc:
+        raise MetaAIError(
+            f"/images/edits gagal ({exc.__class__.__name__})", pass_no=pass_no
+        ) from exc
+    if resp.status_code in _FALLBACK_STATUSES:
+        logger.warning(
+            "Meta /images/edits tidak didukung (HTTP %s) — fallback generations | %s | model=%s",
+            resp.status_code, label, model,
+        )
+        try:
+            resp = await _post_generations(
+                client=client, base_url=base_url, api_key=api_key,
+                model=model, prompt=prompt,
+            )
+        except (httpx.TimeoutException, httpx.HTTPError) as exc:
+            raise MetaAIError(
+                f"/images/generations gagal ({exc.__class__.__name__})", pass_no=pass_no
+            ) from exc
+        body = _raise_for_status(resp, endpoint="/images/generations", api_key=api_key, pass_no=pass_no)
+    else:
+        # 401/403/timeout/5xx: fail-fast, TANPA fallback.
+        body = _raise_for_status(resp, endpoint="/images/edits", api_key=api_key, pass_no=pass_no)
+    try:
+        image_bytes, kind = await _extract_result_bytes(body, client=client, api_key=api_key)
+    except MetaAIError as exc:
+        exc.pass_no = pass_no
+        raise
+    logger.info(
+        "Meta AI %s ok | project=%s | kind=%s | %d bytes",
+        label, project_id, kind, len(image_bytes),
+    )
+    return image_bytes, kind
 
 
 async def generate_empty_booth(
@@ -366,19 +503,36 @@ async def generate_empty_booth(
     lighting_profile: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> MetaImageResult:
-    """Generate booth kosong via muse-image-1.0 lalu persist ke storage proyek.
+    """Generate booth kosong 2 tahap via muse-image-1.0 lalu persist ke storage.
 
-    Raise `MetaAIError` (tanpa secret) untuk SEMUA kegagalan: auth, timeout,
-    HTTP error, payload korup. Pemanggil (`apply-reference`) wajib fallback
-    non-destruktif — tidak pernah 5xx ke user akibat provider.
+    Tahap 1: bersihkan isi DI TEMPAT (sudut asli); output TIDAK dipersist.
+    Tahap 2: re-proyeksi output Tahap 1 ke elevasi depan + spek proyek;
+    output final dipersist ke storage proyek.
+
+    Raise `MetaAIError` (tanpa secret, bertag `pass_no`) untuk SEMUA
+    kegagalan: auth, timeout, HTTP error, payload korup. Pemanggil
+    (`apply-reference`) wajib fallback non-destruktif — tidak pernah 5xx
+    ke user akibat provider.
     """
     config = resolve_meta_config()
     if config is None:
         raise MetaAIError("MODEL_API_KEY belum dikonfigurasi")
     base_url, api_key, model, timeout = config
+    pass_timeout = split_pass_timeout(timeout)
 
-    reference_png = normalize_reference_png(reference_bytes)
-    prompt = build_empty_booth_prompt(
+    try:
+        reference_png = normalize_reference_png(reference_bytes)
+    except MetaAIError as exc:
+        exc.pass_no = 1
+        raise
+    prompt1 = build_pass1_cleanup_prompt(
+        caption=caption,
+        category_slug=category_slug,
+        primary_style_slug=primary_style_slug,
+        prompt_blueprint=prompt_blueprint,
+        lighting_profile=lighting_profile,
+    )
+    prompt2 = build_pass2_frontview_prompt(
         booth_width_cm=booth_width_cm,
         booth_length_cm=booth_length_cm,
         booth_height_cm=booth_height_cm,
@@ -392,35 +546,24 @@ async def generate_empty_booth(
 
     started = time.perf_counter()
     try:
-        async with _client(timeout, transport) as client:
+        async with _client(pass_timeout, transport) as client:
+            # --- Tahap 1: cleanup in-place (sudut asli dikunci). ---
+            pass1_bytes, _ = await _run_single_pass(
+                client=client, base_url=base_url, api_key=api_key,
+                model=model, prompt=prompt1, input_png=reference_png,
+                pass_no=1, project_id=project_id,
+            )
+            # --- Tahap 2: re-proyeksi output Tahap 1 ke tampak depan. ---
             try:
-                resp = await _post_edits(
-                    client=client, base_url=base_url, api_key=api_key,
-                    model=model, prompt=prompt, reference_png=reference_png,
-                )
-            except (httpx.TimeoutException, httpx.HTTPError) as exc:
-                raise MetaAIError(
-                    f"/images/edits gagal ({exc.__class__.__name__})"
-                ) from exc
-            if resp.status_code in _FALLBACK_STATUSES:
-                logger.warning(
-                    "Meta /images/edits tidak didukung (HTTP %s) — fallback generations | model=%s",
-                    resp.status_code, model,
-                )
-                try:
-                    resp = await _post_generations(
-                        client=client, base_url=base_url, api_key=api_key,
-                        model=model, prompt=prompt,
-                    )
-                except (httpx.TimeoutException, httpx.HTTPError) as exc:
-                    raise MetaAIError(
-                        f"/images/generations gagal ({exc.__class__.__name__})"
-                    ) from exc
-                body = _raise_for_status(resp, endpoint="/images/generations", api_key=api_key)
-            else:
-                # 401/403/timeout/5xx: fail-fast, TANPA fallback.
-                body = _raise_for_status(resp, endpoint="/images/edits", api_key=api_key)
-            image_bytes, kind = await _extract_result_bytes(body, client=client, api_key=api_key)
+                pass1_png = normalize_reference_png(pass1_bytes)
+            except MetaAIError as exc:
+                exc.pass_no = 1
+                raise
+            image_bytes, kind = await _run_single_pass(
+                client=client, base_url=base_url, api_key=api_key,
+                model=model, prompt=prompt2, input_png=pass1_png,
+                pass_no=2, project_id=project_id,
+            )
     except MetaAIError:
         raise
     except Exception as exc:  # noqa: BLE001 - kontrak: selalu MetaAIError ke pemanggil
@@ -441,7 +584,7 @@ async def generate_empty_booth(
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     logger.info(
-        "Meta AI base canvas ok | project=%s | model=%s | kind=%s | %dms | %dx%s",
+        "Meta AI base canvas ok (2 tahap) | project=%s | model=%s | kind=%s | %dms | %dx%s",
         project_id, model, kind, elapsed_ms, width or 0, height or 0,
     )
     return MetaImageResult(

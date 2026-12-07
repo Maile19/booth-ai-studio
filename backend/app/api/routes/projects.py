@@ -144,13 +144,14 @@ async def apply_reference(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> ProjectDetail:
-    """Terapkan referensi + generate base kanvas kosong via Meta AI.
+    """Terapkan referensi + generate base kanvas kosong 2 tahap via Meta AI.
 
     Tiga kasus (selalu HTTP 200, tidak pernah 5xx akibat provider):
       A. Tanpa MODEL_API_KEY  -> reference_id diupdate, base_canvas_url
          dikosongkan (referensi mentah tampil bersih), status skipped_no_key.
       B. Generate gagal       -> TIDAK ADA TULISAN SAMA SEKALI; kanvas lama
-         (reference_id + base_canvas_url) utuh, status failed + warning.
+         (reference_id + base_canvas_url) utuh, status failed + warning
+         tahap-spesifik (Tahap 1 vs Tahap 2).
       C. Sukses               -> reference_id + base_canvas_url diupdate,
          status generated.
     """
@@ -238,20 +239,30 @@ async def apply_reference(
         )
     except MetaAIError as exc:
         # --- Kasus B: KANVAS LAMA UTUH (tanpa commit apa pun).
+        pass_no = getattr(exc, "pass_no", None)
         logger.warning(
-            "apply-reference Meta AI gagal | project=%s | ref=%s | reason=%s",
-            project_id, reference.id, exc.detail,
+            "apply-reference Meta AI gagal | project=%s | ref=%s | tahap=%s | reason=%s",
+            project_id, reference.id, pass_no or "-", exc.detail,
         )
         # Pastikan tidak ada perubahan menggantung sebelum membangun respons.
         await db.rollback()
         await db.refresh(project)
-        return await _detail(
-            status="failed",
-            warning=(
+        if pass_no == 1:
+            warning = (
+                "Tahap 1 gagal (membersihkan isi booth) — kanvas lama tidak "
+                "diubah. Silakan coba lagi."
+            )
+        elif pass_no == 2:
+            warning = (
+                "Tahap 2 gagal (menyusun tampak depan) — kanvas lama tidak "
+                "diubah. Silakan coba lagi."
+            )
+        else:
+            warning = (
                 "Generate booth kosong gagal — kanvas lama tidak diubah. "
                 "Silakan coba lagi."
-            ),
-        )
+            )
+        return await _detail(status="failed", warning=warning)
     except Exception:  # noqa: BLE001 - kontrak: provider tidak boleh 5xx
         logger.exception(
             "apply-reference error tak terduga | project=%s | ref=%s", project_id, reference.id

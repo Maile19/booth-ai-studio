@@ -283,3 +283,62 @@ def test_apply_reference_rejects_invalid_reference(
         assert response.status_code == 400
     finally:
         _cleanup_project_and_refs(client, auth_headers, db_path, project["id"], [])
+
+
+# --------------------------------------------------------------------------- #
+# Kasus B tahap-spesifik: Tahap 1 vs Tahap 2                                 #
+# --------------------------------------------------------------------------- #
+
+
+def _run_stage_failure(client, auth_headers, monkeypatch, db_path, pass_no: int, label: str):
+    monkeypatch.setattr(settings, "model_api_key", "test-key")
+
+    async def _fail_at_stage(**kwargs):
+        raise MetaAIError(f"meta-ai: tahap {pass_no} gagal", pass_no=pass_no)
+
+    monkeypatch.setattr(meta_ai_image, "generate_empty_booth", _fail_at_stage)
+    suffix = uuid.uuid4().hex[:8]
+    old_ref = _make_reference(db_path, f"{suffix}-lama", with_file=True)
+    new_ref = _make_reference(db_path, f"{suffix}-baru", with_file=True)
+    project = _make_project(client, auth_headers, f"{label} {suffix}")
+    old_base = f"/media/projects/stage-{pass_no}/base-lama.png"
+    _set_project_canvas(db_path, project["id"], old_ref.id, old_base)
+    try:
+        response = client.post(
+            f"/api/projects/{project['id']}/apply-reference",
+            json={"reference_id": new_ref.id},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["meta_ai_status"] == "failed"
+        assert f"Tahap {pass_no}" in (body["meta_ai_warning"] or "")
+        assert "tidak diubah" in (body["meta_ai_warning"] or "")
+        # Kanvas lama 100% utuh.
+        assert body["reference_id"] == old_ref.id
+        assert body["base_canvas_url"] == old_base
+        engine, session = _sync_session(db_path)
+        try:
+            row = session.get(Project, project["id"])
+            assert row is not None
+            assert row.reference_id == old_ref.id
+            assert row.base_canvas_url == old_base
+        finally:
+            session.close()
+            engine.dispose()
+    finally:
+        _cleanup_project_and_refs(
+            client, auth_headers, db_path, project["id"], [old_ref.id, new_ref.id]
+        )
+
+
+def test_apply_reference_pass1_failure_warns_stage1(
+    client, auth_headers, monkeypatch, db_path
+):
+    _run_stage_failure(client, auth_headers, monkeypatch, db_path, 1, "Tahap1")
+
+
+def test_apply_reference_pass2_failure_warns_stage2(
+    client, auth_headers, monkeypatch, db_path
+):
+    _run_stage_failure(client, auth_headers, monkeypatch, db_path, 2, "Tahap2")

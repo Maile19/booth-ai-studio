@@ -64,7 +64,7 @@ export type ProjectDetail = Project & {
   meta_ai_warning: string | null;
 };
 
-/** Terapkan referensi + generate base kanvas kosong (tanpa timeout klien; backend ≤150 dtk). */
+/** Terapkan referensi + generate base kanvas kosong 2 tahap (tanpa timeout klien; backend 2×75 dtk). */
 export async function applyReference(
   projectId: string,
   referenceId: string,

@@ -834,7 +834,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
               </>
             ) : (
               <>
-                <span className="text-slate-500">Belum ada — pilih referensi di galeri.</span>
+                <span className="text-slate-500">Belum ada — pilih referensi di galeri. Penerapan berjalan 2 tahap otomatis.</span>
                 <button
                   type="button"
                   onClick={() => setReferenceOpen(true)}
