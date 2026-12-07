@@ -132,9 +132,32 @@ type LoraJob = {
   id: string;
   name: string;
   status: string;
-  trigger_word: string;
+  /** Kolom opsional: respons lama/parsial menurunkannya, jangan melempar render. */
+  trigger_word?: string;
   artifact_url?: string;
+  created_at?: string | null;
 };
+
+const LORA_STATUS_STYLES: Record<string, { badge: string; dot: string }> = {
+  queued: { badge: "border-amber-300/30 bg-amber-400/10 text-amber-100", dot: "bg-amber-300" },
+  running: { badge: "border-cyan-300/40 bg-cyan-400/15 text-cyan-100", dot: "bg-cyan-300" },
+  completed: { badge: "border-emerald-300/30 bg-emerald-400/10 text-emerald-100", dot: "bg-emerald-300" },
+  succeeded: { badge: "border-emerald-300/30 bg-emerald-400/10 text-emerald-100", dot: "bg-emerald-300" },
+  failed: { badge: "border-rose-300/30 bg-rose-400/10 text-rose-100", dot: "bg-rose-300" },
+};
+
+function formatLoraDate(value?: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 // ... inside AdminPage:
 
@@ -160,22 +183,119 @@ function LorasTab() {
   };
 
   return (
-    <div className="space-y-4">
-      <h2 className="font-bold">LoRA Training Jobs</h2>
-      <div className="flex gap-2">
-        <input placeholder="Name" value={name} onChange={e => setName(e.target.value)} className="border p-1" />
-        <input placeholder="Trigger Word" value={trigger} onChange={e => setTrigger(e.target.value)} className="border p-1" />
-        <button onClick={handleTrain} className="bg-blue-500 text-white px-2 py-1">Start Training</button>
-      </div>
-      {jobs.length === 0 && (
-        <div className="p-2 text-sm text-slate-400">Belum ada job training LoRA.</div>
-      )}
-      {jobs.map((j) => (
-        <div key={j.id} className="p-2 border-b flex justify-between">
-          <div>{j.name} ({j.trigger_word}) - {j.status}</div>
-          {j.status === 'succeeded' && <button onClick={() => activateJob(j.id)} className="bg-green-500 text-white px-2 py-1">Activate</button>}
+    <div className="w-full min-w-0 max-w-full space-y-4 overflow-x-clip">
+      <section className="overflow-hidden rounded-3xl border border-white/10 bg-[#070912]/85 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-xl">
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 bg-gradient-to-r from-white/[0.045] via-transparent to-cyan-400/[0.05] px-5 py-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[10px] font-bold tracking-[0.2em] text-cyan-300/80">02</span>
+              <h2 className="text-sm font-bold text-[#F8FAFC] sm:text-base">Buat Job Training LoRA</h2>
+            </div>
+            <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-slate-400">
+              Mulai training LoRA dengan nama dan trigger word. Job muncul di bawah dengan status real-time.
+            </p>
+          </div>
+          <span
+            className="notranslate rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 font-mono text-[10px] text-slate-400"
+            translate="no"
+          >
+            <span>{jobs.length}</span>
+            <span> job</span>
+          </span>
+        </header>
+        <div className="p-4 sm:p-5">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Name</span>
+              <input
+                placeholder="booth minimalist modern"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full min-w-0 rounded-xl border border-white/10 bg-[#0B0E18] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 outline-none transition focus:border-cyan-300/60"
+              />
+            </label>
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Trigger Word</span>
+              <input
+                placeholder="booth minimalist"
+                value={trigger}
+                onChange={(e) => setTrigger(e.target.value)}
+                className="w-full min-w-0 rounded-xl border border-white/10 bg-[#0B0E18] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 outline-none transition focus:border-fuchsia-300/60"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={handleTrain}
+              className="inline-flex w-full items-center justify-center rounded-xl bg-gradient-to-r from-cyan-400/20 via-sky-500/20 to-fuchsia-400/20 px-4 py-2 text-[12px] font-bold text-white ring-1 ring-inset ring-cyan-300/40 transition hover:shadow-[0_0_30px_rgba(0,240,255,0.22)] active:scale-[0.99] md:w-auto"
+            >
+              <span>Start Training</span>
+            </button>
+          </div>
         </div>
-      ))}
+      </section>
+
+      {jobs.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-2 rounded-3xl border border-dashed border-white/10 px-6 py-10 text-center">
+          <div className="text-2xl text-slate-600">◇</div>
+          <p className="text-xs font-semibold text-slate-300">Belum ada job training LoRA.</p>
+          <p className="max-w-sm text-[11px] leading-relaxed text-slate-500">
+            Buat job pertama dari form di atas.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {jobs.map((job) => {
+            const style = LORA_STATUS_STYLES[job.status] ?? {
+              badge: "border-slate-300/20 bg-slate-400/10 text-slate-200",
+              dot: "bg-slate-400",
+            };
+            const trigger = (job.trigger_word ?? "").trim();
+            return (
+              <article
+                key={job.id}
+                className="notranslate rounded-2xl border border-white/10 bg-white/[0.025] p-3 transition-colors hover:border-white/20"
+                translate="no"
+              >
+                <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <p className="min-w-0 break-words text-[12px] font-bold text-[#F8FAFC]">
+                        <span>{job.name}</span>
+                      </p>
+                      {trigger && (
+                        <span
+                          className="inline-flex shrink-0 items-center rounded-full border border-fuchsia-300/25 bg-fuchsia-400/10 px-2 py-0.5 font-mono text-[9px] text-fuchsia-100"
+                          title="Trigger word"
+                        >
+                          <span>{trigger}</span>
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[9px] font-bold ${style.badge}`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
+                        <span>{job.status}</span>
+                      </span>
+                    </div>
+                    <p className="mt-1 font-mono text-[9px] text-slate-500">
+                      <span>{formatLoraDate(job.created_at)}</span>
+                    </p>
+                  </div>
+                  {job.status === "succeeded" && (
+                    <button
+                      type="button"
+                      onClick={() => activateJob(job.id)}
+                      className="shrink-0 rounded-xl border border-emerald-300/30 bg-emerald-400/10 px-3 py-1.5 text-[10px] font-bold text-emerald-100 transition hover:bg-emerald-400/20"
+                    >
+                      <span>Activate</span>
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

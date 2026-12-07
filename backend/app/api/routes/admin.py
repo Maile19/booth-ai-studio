@@ -406,11 +406,12 @@ async def get_lora_jobs(db: AsyncSession = Depends(get_db)):
             "id": j.id,
             "lora_id": j.lora_id,
             "name": j.name,
+            "trigger_word": j.trigger_word,
             "status": j.status,
             "provider": j.provider,
             "fallback_reason": j.fallback_reason,
             "artifact_url": j.artifact_url,
-            "created_at": j.created_at.isoformat()
+            "created_at": j.created_at.isoformat() if j.created_at else None
         }
         for j in jobs
     ]
