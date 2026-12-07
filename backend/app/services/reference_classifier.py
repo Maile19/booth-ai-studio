@@ -195,7 +195,12 @@ async def classify_reference(ref_id: str, db) -> dict[str, Any] | None:
         )
         data = _extract_json(raw)
         if data is None:
-            logger.warning("respons klasifikasi tidak valid JSON untuk %s", ref_id)
+            if raw is None:
+                logger.warning(
+                    "klasifikasi %s dilewati: gateway Vision tidak merespons", ref_id
+                )
+            else:
+                logger.warning("respons klasifikasi tidak valid JSON untuk %s", ref_id)
             return None
 
         requested: list[str] = []

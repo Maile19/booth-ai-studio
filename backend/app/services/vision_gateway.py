@@ -159,8 +159,9 @@ async def post_chat_completion(
     """POST chat completion dan kembalikan isi teks, atau None bila gagal.
 
     Tepat 1x retry (backoff 1.0s) HANYA untuk kegagalan transien: timeout
-    baca/sambung dan HTTP 502/503/504. HTTP 400/401/403 dan error lain TIDAK
-    di-retry. Secret tidak pernah dilog (hanya host yang dicatat).
+    baca/sambung, HTTP 502/503/504, dan HTTP 400 yang bodinya menyebut
+    "unavailable" (upstream flap). HTTP 400/401/403 lain dan error lain
+    TIDAK di-retry. Secret tidak pernah dilog (hanya host yang dicatat).
     """
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if api_key:
@@ -236,6 +237,24 @@ async def post_chat_completion(
                             _safe_host(api_url),
                         )
                         return None
+                if (
+                    resp.status_code == 400
+                    and "unavailable" in (resp.text or "").lower()
+                    and attempt < _MAX_ATTEMPTS
+                ):
+                    # 400-unavailable = upstream sedang flap (terbukti live:
+                    # "Model is unavailable" lalu pulih hitungan menit) —
+                    # satu-satunya 400 yang layak retry; 400/401/403 lain
+                    # tetap fail-fast di bawah.
+                    logger.warning(
+                        "vision gateway HTTP 400 unavailable (%s) — retry %d/%d dalam %.0fs",
+                        _safe_host(api_url),
+                        attempt + 1,
+                        _MAX_ATTEMPTS,
+                        _RETRY_BACKOFF_SECONDS,
+                    )
+                    await asyncio.sleep(_RETRY_BACKOFF_SECONDS)
+                    continue
                 if resp.status_code in _TRANSIENT_HTTP_STATUSES and attempt < _MAX_ATTEMPTS:
                     logger.warning(
                         "vision gateway HTTP %s (%s) — retry %d/%d dalam %.0fs",

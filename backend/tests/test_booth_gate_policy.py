@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import logging
 import uuid
 from pathlib import Path
 
@@ -618,6 +619,91 @@ def test_gateway_gives_up_after_second_503(monkeypatch):
     assert result is None
     assert len(posts) == 2
     assert sleeps == [1.0]
+
+
+def test_gateway_retries_once_on_400_unavailable_then_succeeds(monkeypatch):
+    result, posts, sleeps = _run_gateway(
+        [
+            ("status", 400, '{"error": "Upstream request failed: Model is unavailable."}'),
+            ("status", 200, _ok_choices()),
+        ],
+        monkeypatch,
+    )
+    assert result == "OK"
+    assert len(posts) == 2
+    assert sleeps == [1.0]
+
+
+def test_gateway_no_retry_on_400_without_unavailable(monkeypatch):
+    result, posts, sleeps = _run_gateway(
+        [("status", 400, '{"error": "bad request: unknown field"}')], monkeypatch
+    )
+    assert result is None
+    assert len(posts) == 1
+    assert sleeps == []
+
+
+def test_gateway_gives_up_after_second_unavailable_400(monkeypatch):
+    result, posts, sleeps = _run_gateway(
+        [
+            ("status", 400, "Model is unavailable"),
+            ("status", 400, "MODEL IS UNAVAILABLE"),
+        ],
+        monkeypatch,
+    )
+    assert result is None
+    assert len(posts) == 2
+    assert sleeps == [1.0]
+
+
+def test_classify_none_response_logs_gateway_warning_not_json_warning(monkeypatch):
+    """raw=None (gateway gagal) -> warning gateway; status baris tak tersentuh."""
+    from app.db.session import AsyncSessionLocal
+
+    async def _gateway_none(**kwargs):
+        return None
+
+    monkeypatch.setattr(reference_classifier, "post_chat_completion", _gateway_none)
+
+    records: list[logging.LogRecord] = []
+
+    class _Sink(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    target = logging.getLogger("booth.reference_classifier")
+    sink = _Sink(level=logging.WARNING)
+    target.addHandler(sink)
+    try:
+        async def _scenario():
+            async with AsyncSessionLocal() as db:
+                ref = CuratedReference(
+                    image_url="/media/references/nope-none.png",
+                    category_slug="eco_wood",
+                    status="pending",
+                    caption_text="gateway-none-warning",
+                    style_tags="[]",
+                    color_palette="[]",
+                    category_slugs='["eco_wood"]',
+                    used_for_training=False,
+                )
+                db.add(ref)
+                await db.commit()
+                await db.refresh(ref)
+                try:
+                    result = await reference_classifier.classify_reference(ref.id, db)
+                    assert result is None
+                    assert ref.status == "pending"
+                finally:
+                    await db.delete(ref)
+                    await db.commit()
+
+        asyncio.run(_scenario())
+    finally:
+        target.removeHandler(sink)
+    messages = [r.getMessage() for r in records if r.levelno == logging.WARNING]
+    assert any("tidak merespons" in m for m in messages)
+    assert not any("tidak valid JSON" in m for m in messages)
 
 
 def test_vision_timeout_default_is_20s():
