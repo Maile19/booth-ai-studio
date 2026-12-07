@@ -254,26 +254,21 @@ async def load_reference_bytes(image_url: str | None) -> bytes | None:
     return None
 
 
-def _style_suffix(
-    *,
-    category_slug: str | None = None,
-    primary_style_slug: str | None = None,
-) -> str:
-    """Sufiks gaya ringkas: satu nama style terdedup, natural ("eco wood").
-
-    Caption/blueprint/lighting mentah hasil panen SENGAJA tidak dipakai:
-    forensik membuktikan ketiganya mengotori prompt (kontradiksi island vs
-    inline, counter dihapus vs dipertahankan). Otoritas visual = piksel
-    referensi asli; sufiks ini hanya penanda gaya ringan.
-    """
-    seen: list[str] = []
-    for bit in (primary_style_slug, category_slug):
-        cleaned = (bit or "").strip().lower().replace("_", " ")
-        if cleaned and cleaned not in seen:
-            seen.append(cleaned)
-    if not seen:
-        return ""
-    return f" Style reference: {seen[0]}."
+# Blok kunci preservasi bersama: arsitektur & tampilan asli TIDAK BOLEH
+# diubah — hanya isi bergerak yang dihapus. Berlaku untuk SEMUA builder
+# preprocessing (pass 1, pass 2, front-from-raw).
+_PRESERVATION_LOCK = (
+    "Preserve the original booth architecture pixel-for-pixel: exact wall "
+    "colors, finishes and surface materials, beams, fascia, frames, ceiling, "
+    "trusses, partitions and structural columns; exact floor and platform "
+    "material, texture and color; exact built-in LED and neon strip positions, "
+    "hues, saturation and glow intensity; exact ambient exhibition hall "
+    "lighting, exposure, contrast and shadow falloff. Reconstruct only areas "
+    "hidden behind removed objects using the exact surrounding color, texture "
+    "and shadows. Do not redesign, recolor or re-texture walls or floors; "
+    "do not add wood, timber, marble or new finishes; do not brighten or "
+    "re-light the scene."
+)
 
 
 def build_pass1_cleanup_prompt(
@@ -286,22 +281,24 @@ def build_pass1_cleanup_prompt(
 ) -> str:
     """Prompt Tahap 1: hapus isi DI TEMPAT, kunci sudut kamera asli (tanpa dimensi).
 
-    Ringkas natural (~410 char). `caption`/`prompt_blueprint`/
-    `lighting_profile` diterima demi kompatibilitas pemanggil tetapi
-    SENGAJA diabaikan (lihat `_style_suffix`).
+    SEMUA metadata katalog (`caption`, slug style, `prompt_blueprint`,
+    `lighting_profile`) diterima demi kompatibilitas pemanggil tetapi
+    SENGAJA 100% diabaikan: piksel referensi adalah satu-satunya otoritas
+    warna/material/pencahayaan agar tag salah-klasifikasi tak pernah
+    me-re-skin booth.
     """
-    style = _style_suffix(
-        category_slug=category_slug,
-        primary_style_slug=primary_style_slug,
-    )
     return (
-        "Edit the attached exhibition booth photo in place. Keep its exact "
-        "camera angle, colors, materials and lighting. Remove all people, "
-        "tables, chairs, counters, products, props and clutter, and replace "
-        "every logo, brand name, letter, sign and text with clean blank wall, "
-        "fascia or panel material matching its surroundings. Output a clean "
-        "empty booth in the identical viewpoint. Photorealistic, no text, "
-        f"no watermark.{style}"
+        "Edit the attached exhibition booth photo in place, keeping the exact "
+        "original camera angle, framing, perspective and focal length. Remove "
+        "ONLY movable interior and foreground clutter: reception counters, "
+        "desks, tables, chairs, stools, sofas, standalone kiosks and racks, "
+        "loose products and merchandise, plants, brochures, freestanding "
+        "screens and monitors, people and temporary props; replace every "
+        "logo, brand name, letter, sign and text with clean blank material "
+        "matching its surroundings. "
+        f"{_PRESERVATION_LOCK} "
+        "Output a clean empty booth in the identical viewpoint. "
+        "Photorealistic, no text, no watermark, no extra objects."
     )
 
 
@@ -320,17 +317,13 @@ def build_pass2_frontview_prompt(
 ) -> str:
     """Prompt Tahap 2: re-proyeksi ke elevasi depan + spek proyek, referensi ganda.
 
-    Ringkas natural (~410 char). `layout="multi"`: dua part gambar (gambar
-    pertama = referensi asli, otoritas warna/material/arsitektur; gambar
-    kedua = struktur bersih Tahap 1). `layout="dual_panel"`: satu gambar
-    panel ganda (LEFT referensi asli, RIGHT struktur bersih); model wajib
-    output SATU elevasi depan saja. `caption`/`prompt_blueprint`/
-    `lighting_profile` SENGAJA diabaikan (lihat `_style_suffix`).
+    `layout="multi"`: dua part gambar (gambar pertama = referensi asli,
+    otoritas warna/material/arsitektur; gambar kedua = struktur bersih
+    Tahap 1). `layout="dual_panel"`: satu gambar panel ganda (LEFT
+    referensi asli, RIGHT struktur bersih); model wajib output SATU elevasi
+    depan saja. SEMUA metadata katalog SENGAJA 100% diabaikan: piksel
+    gambar adalah satu-satunya otoritas visual.
     """
-    style = _style_suffix(
-        category_slug=category_slug,
-        primary_style_slug=primary_style_slug,
-    )
     spatial = BOOTH_TYPE_SPATIAL.get(
         (booth_type or "").strip().lower(),
         BOOTH_TYPE_SPATIAL["inline"],
@@ -340,8 +333,8 @@ def build_pass2_frontview_prompt(
         f"deep x {int(booth_height_cm)}cm high, {spatial}"
     )
     tail = (
-        " Empty floor, blank brandless signage. Photorealistic, no text, "
-        f"no watermark.{style}"
+        f" {_PRESERVATION_LOCK} Empty floor, blank brandless signage. "
+        "Photorealistic, no text, no watermark, no extra objects."
     )
     if layout == "dual_panel":
         return (
@@ -376,14 +369,10 @@ def build_frontview_from_raw_prompt(
 ) -> str:
     """Prompt mode "front": satu-pass tampak depan dari referensi mentah.
 
-    Ringkas natural (~430 char): hapus isi + re-proyeksi front dalam satu
-    panggilan, untuk referensi yang sudah relatif bersih. `caption`/
-    `prompt_blueprint`/`lighting_profile` SENGAJA diabaikan.
+    Hapus isi + re-proyeksi front dalam satu panggilan, untuk referensi
+    yang sudah relatif bersih. SEMUA metadata katalog SENGAJA 100%
+    diabaikan: piksel gambar adalah satu-satunya otoritas visual.
     """
-    style = _style_suffix(
-        category_slug=category_slug,
-        primary_style_slug=primary_style_slug,
-    )
     spatial = BOOTH_TYPE_SPATIAL.get(
         (booth_type or "").strip().lower(),
         BOOTH_TYPE_SPATIAL["inline"],
@@ -394,12 +383,16 @@ def build_frontview_from_raw_prompt(
     )
     return (
         "Edit the attached exhibition booth photo into one straight-on "
-        "eye-level front elevation. Remove all people, furniture, products, "
-        "props and clutter, and replace every logo, brand name, letter, sign "
-        "and text with clean blank wall, fascia or panel material. Match the "
-        "original colors, materials, lighting and fascia design exactly: "
-        f"{specs}. Empty floor, blank brandless signage. Photorealistic, "
-        f"no text, no watermark.{style}"
+        "eye-level front elevation. Remove ONLY movable interior and "
+        "foreground clutter: reception counters, desks, tables, chairs, "
+        "stools, sofas, standalone kiosks and racks, loose products and "
+        "merchandise, plants, brochures, freestanding screens and monitors, "
+        "people and temporary props, and replace every logo, brand name, "
+        "letter, sign and text with clean blank material matching its "
+        "surroundings. "
+        f"{_PRESERVATION_LOCK} "
+        f"Project: {specs}. Empty floor, blank brandless signage. "
+        "Photorealistic, no text, no watermark, no extra objects."
     )
 
 

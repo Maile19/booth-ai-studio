@@ -138,34 +138,37 @@ def test_build_pass1_cleanup_prompt_locks_angle_without_dims():
     lowered = prompt.lower()
     # Kunci sudut + hapus isi + ganti positif permukaan teks/logo.
     assert "in place" in lowered
-    assert "exact camera angle" in lowered
-    assert "remove all people" in lowered
+    assert "exact original camera angle" in lowered
+    assert "remove only movable interior" in lowered
+    assert "reception counters" in lowered
     assert "replace every logo, brand name, letter, sign and text" in lowered
-    assert "clean blank wall" in lowered
     assert "identical viewpoint" in lowered
-    # Ringkas natural: tanpa teriakan, sufiks Negative, dan token @Image.
-    assert len(prompt) <= 450
+    # Kunci preservasi arsitektur & tampilan.
+    assert "pixel-for-pixel" in lowered
+    assert "exact wall colors" in lowered
+    assert "neon strip positions" in lowered
+    assert "do not add wood, timber, marble" in lowered
+    assert "do not brighten" in lowered
+    # Tanpa teriakan, sufiks Negative, dan token @Image.
+    assert len(prompt) <= 1350
     assert "negative:" not in lowered
     assert "@image" not in lowered
-    assert "strictly lock" not in lowered
-    assert "hex-faithful" not in lowered
-    # Blueprint/caption/lighting mentah TIDAK diinjeksi (sumber kontradiksi);
-    # hanya nama style terdedup yang natural.
+    # NOL metadata katalog (anti re-skin via tag salah-klasifikasi).
     assert "LED wall" not in prompt
     assert "Tech booth" not in prompt
     assert "tech_futuristic" not in prompt
-    assert "tech futuristic" in lowered
-    assert lowered.count("tech futuristic") == 1
+    assert "tech futuristic" not in lowered
+    assert "style reference" not in lowered
     # Dimensi proyek TIDAK ikut di Tahap 1.
     assert "cm wide" not in lowered
     assert "booth type" not in lowered
     assert "front elevation" not in lowered
 
 
-def test_build_pass1_style_suffix_empty_without_slugs():
+def test_build_pass1_ignores_all_metadata_without_slugs():
     prompt = build_pass1_cleanup_prompt()
     assert "style reference" not in prompt.lower()
-    assert len(prompt) <= 450
+    assert len(prompt) <= 1350
 
 
 def test_build_pass2_frontview_prompt_injects_specs_and_style():
@@ -190,12 +193,15 @@ def test_build_pass2_frontview_prompt_injects_specs_and_style():
     assert "straight-on eye-level front elevation" in lowered
     assert "empty floor" in lowered
     assert "blank brandless signage" in lowered
-    # Ringkas natural + tanpa injeksi mentah.
-    assert len(prompt) <= 450
+    # Kunci preservasi + NOL metadata katalog.
+    assert "pixel-for-pixel" in lowered
+    assert "do not add wood, timber, marble" in lowered
+    assert len(prompt) <= 1350
     assert "negative:" not in lowered
     assert "@image" not in lowered
     assert "LED wall" not in prompt
-    assert "tech futuristic" in lowered
+    assert "tech futuristic" not in lowered
+    assert "style reference" not in lowered
     assert "symmetrical left-right" not in lowered
 
 
@@ -230,11 +236,13 @@ def test_build_pass2_frontview_prompt_dual_panel_layout():
     assert "output only the single front elevation" in lowered
     assert "never the two panels" in lowered
     assert "300cm wide x 600cm deep x 250cm high" in prompt
-    # Gaya ringkas yang sama: tanpa @Image, Negative, teriakan, injeksi mentah.
+    # Gaya yang sama: tanpa @Image, Negative, teriakan, injeksi mentah.
     assert "@image" not in lowered
     assert "negative:" not in lowered
     assert "diptych" not in lowered
-    assert len(prompt) <= 550
+    assert "pixel-for-pixel" in lowered
+    assert "style reference" not in lowered
+    assert len(prompt) <= 1350
 
 
 def test_build_dual_panel_dimensions_and_width_cap():
@@ -1026,15 +1034,50 @@ def test_build_frontview_from_raw_prompt_specs_and_style():
     assert "300cm wide x 600cm deep x 250cm high" in prompt
     assert "open on the front and one side" in lowered
     assert "straight-on eye-level front elevation" in lowered
-    assert "remove all people" in lowered
+    assert "remove only movable interior" in lowered
     assert "replace every logo" in lowered
     assert "empty floor" in lowered
     assert "blank brandless signage" in lowered
-    assert len(prompt) <= 540  # ringkas (prompt lama >1500 char)
+    assert "pixel-for-pixel" in lowered
+    assert "do not add wood, timber, marble" in lowered
+    assert "do not brighten" in lowered
+    assert len(prompt) <= 1350  # fidelitas di atas ringkas
     assert "negative:" not in lowered
     assert "@image" not in lowered
     assert "LED wall" not in prompt
-    assert "tech futuristic" in lowered
+    assert "tech futuristic" not in lowered
+    assert "style reference" not in lowered
+
+
+@pytest.mark.parametrize("builder", ["pass1", "pass2", "pass2_panel", "front"])
+def test_preprocess_prompts_never_inject_style_tags_adversarial(builder):
+    """Booth hitam/neon bertag eco_wood: prompt BEBAS total dari tag style."""
+    slugs = dict(
+        caption="neon accent lighting",
+        category_slug="eco_wood",
+        primary_style_slug="eco_wood",
+        prompt_blueprint="wooden slat walls",
+        lighting_profile="warm_wood",
+    )
+    dims = dict(
+        booth_width_cm=300, booth_length_cm=300, booth_height_cm=250,
+        booth_type="inline",
+    )
+    if builder == "pass1":
+        prompt = build_pass1_cleanup_prompt(**slugs)
+    elif builder == "pass2":
+        prompt = build_pass2_frontview_prompt(**dims, **slugs)
+    elif builder == "pass2_panel":
+        prompt = build_pass2_frontview_prompt(**dims, layout="dual_panel", **slugs)
+    else:
+        prompt = build_frontview_from_raw_prompt(**dims, **slugs)
+    lowered = prompt.lower()
+    for forbidden in ("eco wood", "eco_wood", "style reference", "neon accent lighting",
+                      "wooden slat", "warm_wood"):
+        assert forbidden not in lowered, f"{builder} membocorkan {forbidden!r}"
+    for required in ("pixel-for-pixel", "do not add wood, timber, marble",
+                     "do not brighten", "no extra objects"):
+        assert required in lowered, f"{builder} kehilangan {required!r}"
 
 
 def test_generate_mode_empty_single_pass_persists_cleanup(monkeypatch):
@@ -1126,3 +1169,36 @@ def test_generate_invalid_mode_rejected_without_http(monkeypatch):
             )
         )
     assert calls["n"] == 0
+
+
+@pytest.mark.parametrize("mode", ["empty", "front", "both"])
+def test_provider_payload_never_contains_style_tags(monkeypatch, mode):
+    """Payload multipart ke provider BEBAS tag style di semua mode."""
+    _with_key(monkeypatch)
+    bodies: list[bytes] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(request.content)
+        return httpx.Response(200, json={"data": [{"b64_json": _b64(_png_bytes())}]})
+
+    _run(
+        generate_empty_booth(
+            **_generate_kwargs(
+                project_id=f"proj-noleak-{mode}",
+                caption="neon accent lighting",
+                category_slug="eco_wood",
+                primary_style_slug="eco_wood",
+                prompt_blueprint="wooden slat walls",
+                lighting_profile="warm_wood",
+            ),
+            transport=httpx.MockTransport(_handler),
+            mode=mode,
+        )
+    )
+    assert bodies, "tidak ada request terkirim"
+    for body in bodies:
+        lowered = body.lower()
+        for forbidden in (b"eco wood", b"eco_wood", b"style reference",
+                          b"neon accent lighting", b"wooden slat"):
+            assert forbidden not in lowered
+        assert b"pixel-for-pixel" in lowered
