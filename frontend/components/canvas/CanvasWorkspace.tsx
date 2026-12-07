@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -150,6 +151,9 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
   const [histVer, setHistVer] = useState(0);
   const [histSize, setHistSize] = useState({ past: 0, future: 0 });
   const [stageWidth, setStageWidth] = useState(880);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(
     project.reference_image_url ?? null,
   );
@@ -219,6 +223,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
   const dirty = useRef<Set<string>>(new Set());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const placementsRef = useRef(placements);
   const presetRef = useRef(preset);
 
@@ -276,7 +281,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
 
   const selected = placements.find((p) => p.id === selectedId) ?? null;
   const selectedAsset = selected ? assetById[selected.asset_id] : undefined;
-  const displayScale = Math.min(1, stageWidth / STAGE_W);
+  const displayScale = Math.min(1.35, stageWidth / STAGE_W);
 
   // Zona spasial aktif = zona unik dari aset yang benar-benar terpasang di kanvas.
   const placedAssetIds = useMemo(
@@ -294,16 +299,48 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
   }, [assets, placedAssetIds]);
 
   /* ---------- ukuran stage responsif (tanpa mengubah koordinat) ---------- */
+  // PENTING: amati LEBAR KOLOM INDUK (viewportRef), BUKAN kotak stage yang
+  // ukurannya diturunkan dari state ini — mengukur kotak itu sendiri
+  // membentuk loop umpan-balik yang menyusut 2px/frame (border-box).
   useEffect(() => {
-    const el = boxRef.current;
+    const el = viewportRef.current;
     if (!el) return;
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width ?? 0;
-      if (w > 0) setStageWidth(Math.min(1024, Math.max(320, w)));
+      if (w > 0) setStageWidth(Math.min(STAGE_W * 1.35, Math.max(320, w)));
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  /* ---------- tutup menu navigasi (klik luar / Escape) ---------- */
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  /* ---------- tutup drawer inspektor mobile via Escape ---------- */
+  useEffect(() => {
+    if (!inspectorOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setInspectorOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [inspectorOpen]);
 
   /* ---------- autosave (debounce 400 ms) ---------- */
   const flush = useCallback(async () => {
@@ -658,10 +695,46 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
     : undefined;
 
   return (
-    <section className="mt-8 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] text-slate-200">
+    <section
+      className={`mt-4 grid gap-5 px-4 text-slate-200 sm:mt-6 sm:px-6 ${
+        inspectorOpen ? "lg:grid-cols-[minmax(0,1fr)_320px]" : ""
+      }`}
+    >
       {/* ---- kolom kiri: toolbar + kanvas + daftar aset ---- */}
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-panel backdrop-blur-xl px-3 py-2">
+          <div ref={menuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-expanded={menuOpen}
+              aria-label="Menu navigasi"
+              title="Menu navigasi"
+              className="rounded-full border border-slate-700 px-3 py-1 text-[11px] text-slate-300 hover:border-sky-500 transition"
+            >
+              ☰ Menu
+            </button>
+            {menuOpen && (
+              <div className="absolute left-0 top-full z-40 mt-2 flex w-44 flex-col gap-1 rounded-2xl border border-slate-700 bg-[#0B0E18] p-2 shadow-2xl">
+                <Link
+                  href="/"
+                  onClick={() => setMenuOpen(false)}
+                  className="rounded-xl px-3 py-2 text-[11px] font-medium text-slate-200 transition hover:bg-white/5"
+                >
+                  Semua Project
+                </Link>
+                {isAdmin && (
+                  <Link
+                    href="/admin"
+                    onClick={() => setMenuOpen(false)}
+                    className="rounded-xl px-3 py-2 text-[11px] font-medium text-slate-200 transition hover:bg-white/5"
+                  >
+                    Dasbor Admin
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
           <button
             type="button"
             onClick={undo}
@@ -679,6 +752,25 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
             title="Ctrl+Shift+Z / Ctrl+Y"
           >
             Redo ↷
+          </button>
+          <button
+            type="button"
+            onClick={() => setInspectorOpen((prev) => !prev)}
+            aria-pressed={inspectorOpen}
+            title="Tampilkan/sembunyikan Inspektor"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] transition ${
+              inspectorOpen
+                ? "border-cyan-300/60 bg-cyan-400/10 text-cyan-100"
+                : "border-slate-700 text-slate-300 hover:border-sky-500"
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`h-1.5 w-1.5 rounded-full ${
+                inspectorOpen ? "bg-cyan-300" : selected ? "bg-amber-300" : "bg-slate-600"
+              }`}
+            />
+            Inspektor
           </button>
           <span className="mx-1 h-4 w-px bg-slate-800" />
           <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
@@ -728,6 +820,7 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
           </span>
         </div>
 
+        <div ref={viewportRef} className="w-full">
         <div
           ref={boxRef}
           onDragOver={(e) => e.preventDefault()}
@@ -756,10 +849,11 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
             isGeneratedBase={isGeneratedBase}
           />
         </div>
+        </div>
 
         {error && <div className="mx-auto mt-2 w-full rounded-lg bg-red-500/10 px-3 py-2 text-[11px] text-red-300">{error}</div>}
 
-        <div className="mx-auto mt-3 w-full max-w-3xl">
+        <div className="mt-3 w-full">
           <LightingPanel
             values={{
               lighting_preset: preset,
@@ -952,12 +1046,27 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
       </div>
 
       {/* ---- kolom kanan: inspector ---- */}
-      <aside className="flex flex-col gap-3 rounded-3xl border border-slate-800 bg-panel backdrop-blur-xl p-5 neon-border">
-        <div className="flex items-center justify-between">
+      {inspectorOpen && (
+        <>
+          <div
+            aria-hidden="true"
+            onClick={() => setInspectorOpen(false)}
+            className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] lg:hidden"
+          />
+          <aside className="flex flex-col gap-3 rounded-3xl border border-slate-800 bg-panel backdrop-blur-xl p-5 neon-border max-lg:fixed! max-lg:inset-y-0 max-lg:right-0 max-lg:z-50 max-lg:w-[86vw] max-lg:max-w-xs max-lg:overflow-y-auto max-lg:rounded-l-3xl max-lg:rounded-r-none">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-[11px] uppercase tracking-widest text-slate-400">Inspector</h2>
           <span className="font-mono text-[10px] text-slate-500">
             {placements.length} item · {selected ? `z${selected.z_index}` : "—"}
           </span>
+          <button
+            type="button"
+            onClick={() => setInspectorOpen(false)}
+            aria-label="Tutup Inspektor"
+            className="rounded-lg border border-white/10 px-2 py-1 text-[10px] text-slate-300 transition hover:border-white/25 hover:text-white"
+          >
+            ✕
+          </button>
         </div>
 
         {!selected && (
@@ -1148,7 +1257,9 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
           <br />
           Versi riwayat: {histVer}
         </div>
-      </aside>
+          </aside>
+        </>
+      )}
 
       {/* ---- modal preview 3 peta ---- */}
       {maps && (

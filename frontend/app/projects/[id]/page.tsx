@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import CanvasWorkspace from "@/components/canvas/CanvasWorkspace";
@@ -35,22 +34,6 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
 
   return (
     <>
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 pt-8 sm:px-6 sm:pt-10">
-        <Link
-          href="/"
-          className="text-xs uppercase tracking-widest text-slate-500 hover:text-slate-300"
-        >
-          ← Semua project
-        </Link>
-        {isAdmin && (
-          <Link
-            href="/admin"
-            className="rounded-xl border border-slate-700 bg-slate-900/60 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-400/50 hover:text-white"
-          >
-            Dasbor Admin
-          </Link>
-        )}
-      </div>
       <CanvasWorkspace
         project={project}
         assets={assets}
