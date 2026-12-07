@@ -34,6 +34,7 @@ from sqlalchemy import func, or_, select
 
 from app.db.models import CuratedReference, ReferenceCategory
 from app.db.session import AsyncSessionLocal
+from app.services.booth_policy import is_exclusion_phrase_hit, normalize_booth_keyword
 from app.services.reference_media import REFERENCES_DIR, process_reference_image
 from app.services.url_utils import is_safe_url
 
@@ -95,13 +96,14 @@ async def _resolve_harvest_category(db, style_hint: str | None) -> str:
 
 
 def enrich_search_query(keyword: str) -> str:
-    """Tambahkan bias tampak depan ke query pencarian bila belum ada.
+    """Tambah konteks booth + bias tampak depan ke query pencarian (idempoten).
 
+    Dua suffix ditambahkan hanya bila istilah masing-masing belum ada, jadi
+    query presisi atau keyword admin yang sudah lengkap tidak digandakan.
     Berlaku untuk harvest-all-styles maupun keyword harvester karena keduanya
-    lewat `harvest_by_keyword`. Istilah yang sudah diketik admin tidak
-    diduplikasi.
+    lewat `harvest_by_keyword`.
     """
-    text = (keyword or "").strip()
+    text = normalize_booth_keyword(keyword)
     if not text:
         return text
     lowered = text.lower()
@@ -179,22 +181,29 @@ async def _store_reference(
     apply_quality_threshold: bool = False,
     on_candidate: CandidateCallback | None = None,
 ) -> CandidateResult:
-    """Validasi/optimasi gambar, gate tampak depan, cek duplikat, insert, klasifikasi.
+    """Validasi/optimasi gambar, gate ganda (sudut + booth), duplikat, insert, klasifikasi.
 
     Mengembalikan dict:
       {"kind": "created"|"duplicate", "id": ..., "status": ...}
-    Melempar `NonFrontViewError` bila gate menolak (baris tidak pernah
-    di-insert, file dibersihkan) atau exception validasi gambar.
+    Melempar `NonFrontViewError`/`NonBoothError` bila gate menolak (baris
+    tidak pernah di-insert, file dibersihkan) atau exception validasi gambar.
     """
     meta = process_reference_image(data, filename)
 
-    # Gate tampak depan: satu-satunya pintu verifikasi sudut sebelum insert.
-    from app.services.reference_classifier import NonFrontViewError, check_front_view
+    # Gate ganda: sudut tampak depan + benar-benar booth pameran.
+    from app.services.reference_classifier import (
+        NonBoothError,
+        NonFrontViewError,
+        check_front_view,
+    )
 
     viewpoint = await check_front_view(data)
     if not viewpoint.get("is_front_view"):
         await _cleanup_rejected_media(meta)
         raise NonFrontViewError(viewpoint)
+    if not viewpoint.get("is_exhibition_booth"):
+        await _cleanup_rejected_media(meta)
+        raise NonBoothError(viewpoint)
 
     image_url = meta["local_image_url"]
     thumbnail_url = meta.get("thumbnail_url") or image_url
@@ -299,11 +308,13 @@ async def harvest_by_keyword(
     pemrosesannya dibersihkan.
     """
     from app.services.reference_classifier import (
+        NON_BOOTH_LOG_PREFIX,
         NON_FRONT_VIEW_LOG_PREFIX,
+        NonBoothError,
         NonFrontViewError,
     )
 
-    # Overscan: gate tampak depan menolak sebagian kandidat, jadi ambil
+    # Overscan: gate ganda menolak sebagian kandidat, jadi ambil
     # cadangan agar target `count` tetap tercapai bila kandidat valid ada.
     fetch_count = max(count, min(count * 3, 150))
     results: list[str] = []
@@ -325,6 +336,23 @@ async def harvest_by_keyword(
         if not img_url:
             if on_candidate is not None:
                 await on_candidate({"kind": "failed", "error": "hasil tanpa URL gambar"})
+            continue
+        # Pre-filter metadata deterministik: frasa pengecualian pada judul/URL
+        # kandidat ditolak sebelum unduh & panggil Vision (hemat fail/time).
+        hit = is_exclusion_phrase_hit(row.get("title")) or is_exclusion_phrase_hit(img_url)
+        if hit:
+            message = (
+                f"Ditolak: kandidat non-booth terdeteksi metadata (frasa: {hit}). "
+                "Hanya booth pameran yang diterima."
+            )
+            logger.info("harvest pre-filter non-booth untuk %s (%s)", img_url, hit)
+            if on_candidate is not None:
+                await on_candidate(
+                    {
+                        "kind": "rejected_non_booth",
+                        "error": f"{NON_BOOTH_LOG_PREFIX} {message}"[:500],
+                    }
+                )
             continue
         try:
             async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
@@ -353,6 +381,15 @@ async def harvest_by_keyword(
                         "error": f"{NON_FRONT_VIEW_LOG_PREFIX} {exc}"[:500],
                     }
                 )
+        except NonBoothError as exc:
+            logger.info("harvest ditolak gate booth untuk %s: %s", img_url, exc)
+            if on_candidate is not None:
+                await on_candidate(
+                    {
+                        "kind": "rejected_non_booth",
+                        "error": f"{NON_BOOTH_LOG_PREFIX} {exc}"[:500],
+                    }
+                )
         except Exception as exc:  # noqa: BLE001 - lanjut ke result berikutnya
             logger.warning("gagal harvest %s: %s", img_url, exc)
             if on_candidate is not None:
@@ -368,8 +405,13 @@ async def ingest_url(
     auto_classify: bool = True,
     on_candidate: CandidateCallback | None = None,
 ) -> CandidateResult:
-    """Unduh satu URL, gate tampak depan, proses (WebP + thumb + dHash), klasifikasi, simpan."""
-    from app.services.reference_classifier import NON_FRONT_VIEW_LOG_PREFIX, NonFrontViewError
+    """Unduh satu URL, gate ganda (sudut + booth), proses, klasifikasi, simpan."""
+    from app.services.reference_classifier import (
+        NON_BOOTH_LOG_PREFIX,
+        NON_FRONT_VIEW_LOG_PREFIX,
+        NonBoothError,
+        NonFrontViewError,
+    )
 
     try:
         if not await is_safe_url(url):
@@ -394,6 +436,18 @@ async def ingest_url(
         result: CandidateResult = {
             "kind": "rejected_non_front_view",
             "error": f"{NON_FRONT_VIEW_LOG_PREFIX} {exc}"[:500],
+        }
+        if on_candidate is not None:
+            try:
+                await on_candidate(result)
+            except Exception:  # noqa: BLE001
+                logger.exception("gagal callback kandidat URL %s", url)
+        return result
+    except NonBoothError as exc:
+        logger.info("ingest URL ditolak gate booth %s: %s", url, exc)
+        result: CandidateResult = {
+            "kind": "rejected_non_booth",
+            "error": f"{NON_BOOTH_LOG_PREFIX} {exc}"[:500],
         }
         if on_candidate is not None:
             try:

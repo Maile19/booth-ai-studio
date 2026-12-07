@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 
 from app.core.config import settings
 from app.db.models import CanvasPlacement, CuratedReference, Project, UserAsset
+from app.services.booth_policy import append_booth_negative
 
 logger = logging.getLogger("booth.ai_enhancer")
 
@@ -230,7 +231,7 @@ class MockPromptEnhancer(PromptEnhancer):
             )
         sections.append(enhanced)
 
-        negative = (
+        negative = append_booth_negative(
             "blurry, low quality, distorted geometry, oversaturated, noisy, watermark, "
             "extra limbs, out of focus, bad proportions, draft, inconsistent booth scale"
         )
@@ -357,7 +358,9 @@ class ExternalHTTPPromptEnhancer(PromptEnhancer):
                 enhanced = str(parsed.get("prompt_enhanced") or "").strip()
                 if not enhanced:
                     raise ValueError("respons LLM tidak memuat prompt_enhanced")
-                negative = str(parsed.get("negative_prompt") or "blurry, low quality, distorted")
+                negative = append_booth_negative(
+                    str(parsed.get("negative_prompt") or "blurry, low quality, distorted")
+                )
                 # Wajib: base context + teks klien tidak pernah hilang walau LLM meringkas.
                 enhanced = merge_enhanced_prompt(
                     enhanced,

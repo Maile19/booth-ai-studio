@@ -90,6 +90,7 @@ type HarvestJob = {
   pending_count: number;
   rejected_count?: number;
   rejected_non_front_view?: number;
+  rejected_non_booth?: number;
   duplicate_count?: number;
   failed_count?: number;
   created_at?: string | null;
@@ -99,7 +100,7 @@ type HarvestJob = {
 
 type UploadResultItem = {
   filename: string;
-  status: "created" | "duplicate" | "rejected_non_front_view" | "failed";
+  status: "created" | "duplicate" | "rejected_non_front_view" | "rejected_non_booth" | "failed";
   reason?: string;
   id?: string;
 };
@@ -1486,7 +1487,9 @@ function HarvestControlDeck({
                         ? "Duplikat"
                         : item.status === "rejected_non_front_view"
                           ? "Ditolak (bukan tampak depan)"
-                          : "Gagal"}
+                          : item.status === "rejected_non_booth"
+                            ? "Ditolak (bukan booth pameran)"
+                            : "Gagal"}
                   </span>
                 </span>
                 {item.reason && (
@@ -1646,6 +1649,7 @@ function JobCard({ job }: { job: HarvestJob }) {
     ["pending", "pend", job.pending_count ?? 0],
     ["rejected", "rej", job.rejected_count ?? 0],
     ["non-front-view", "non-front", job.rejected_non_front_view ?? 0],
+    ["non-booth", "non-booth", job.rejected_non_booth ?? 0],
     ["duplicate", "dup", job.duplicate_count ?? 0],
     ["failed", "fail", job.failed_count ?? 0],
   ];

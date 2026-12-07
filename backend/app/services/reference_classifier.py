@@ -118,11 +118,13 @@ def _build_prompt(categories: list[ReferenceCategory]) -> str:
         ensure_ascii=False,
     )
     return (
-        "Analisis foto booth ini dan klasifikasikan ke taxonomy berikut. "
+        "Analisis foto ini: tentukan apakah gambar menunjukkan booth pameran "
+        "exhibition/trade show, lalu klasifikasikan ke taxonomy berikut. "
         f"Taxonomy: {taxonomy}\n\n"
         "Kembalikan SELURUH jawaban sebagai satu objek JSON:\n"
         "{\n"
         '  "is_valid_booth": true,\n'
+        '  "is_exhibition_booth": true,\n'
         '  "rejection_reason": null,\n'
         '  "quality_score": 8.0,\n'
         '  "primary_style_slug": "<slug style>",\n'
@@ -130,8 +132,12 @@ def _build_prompt(categories: list[ReferenceCategory]) -> str:
         '  "prompt_blueprint": "<deskripsi blueprint visual singkat>",\n'
         '  "lighting_profile": "<profile pencahayaan>"\n'
         "}\n"
-        "Hanya sertakan slug yang benar-benar ada di taxonomy. Jika gambar bukan "
-        "booth/referensi yang valid, isi is_valid_booth=false dan rejection_reason."
+        "Hanya sertakan slug yang benar-benar ada di taxonomy. "
+        + _HARD_REJECTION_RULES + " " + _PASS_RULES + " "
+        "Jika gambar bukan booth/referensi yang valid — termasuk seluruh kelas "
+        "non-booth di atas — isi is_valid_booth=false, is_exhibition_booth=false "
+        "dan rejection_reason. Foto rumah/fasad/interior yang tampak seperti "
+        "booth tetap BUKAN booth pameran."
     )
 
 
@@ -227,12 +233,20 @@ async def classify_reference(ref_id: str, db) -> dict[str, Any] | None:
         valid_flag = data.get("is_valid_booth", True)
         if isinstance(valid_flag, str):
             valid_flag = valid_flag.strip().lower() in {"1", "true", "yes", "y", "ok"}
+        # Konsistensi tombol re-classify: non-booth menurut classifier = rejected.
+        # Absennya field (model lama) tidak mengubah perilaku lama (valid saja).
+        booth_flag = data.get("is_exhibition_booth", True)
+        if isinstance(booth_flag, str):
+            booth_flag = booth_flag.strip().lower() in {"1", "true", "yes", "y", "ok"}
+        if booth_flag is False:
+            valid_flag = False
         ref.status = "approved" if valid_flag else "rejected"
 
         await db.commit()
         await db.refresh(ref)
         return {
             "is_valid_booth": bool(valid_flag),
+            "is_exhibition_booth": bool(booth_flag) if "is_exhibition_booth" in data else None,
             "quality_score": ref.quality_score,
             "primary_style_slug": ref.primary_style_slug,
             "category_slugs": all_slugs,
@@ -262,6 +276,8 @@ FRONT_VIEW_ANGLE: CameraAngle = "front_straight"
 
 # Marker penolakan di error_log agar job runner & frontend bisa menghitungnya.
 NON_FRONT_VIEW_LOG_PREFIX = "[non_front_view]"
+# Penolakan non-booth (bukan sudut): kind & marker terpisah dari non-front.
+NON_BOOTH_LOG_PREFIX = "[non_booth]"
 
 _CAMERA_ANGLES: tuple[str, ...] = (
     "front_straight",
@@ -322,6 +338,14 @@ class NonFrontViewError(ValueError):
         super().__init__(str(viewpoint.get("rejection_reason") or "Bukan tampak depan"))
 
 
+class NonBoothError(ValueError):
+    """Gambar ditolak karena bukan booth pameran; `viewpoint` membawa metadata."""
+
+    def __init__(self, viewpoint: dict[str, Any]):
+        self.viewpoint = viewpoint
+        super().__init__(str(viewpoint.get("rejection_reason") or "Bukan booth pameran"))
+
+
 def _normalize_angle(raw: Any) -> CameraAngle:
     if isinstance(raw, str):
         key = raw.strip().lower().replace("-", "_").replace(" ", "_")
@@ -353,40 +377,80 @@ def _rejection_reason(camera_angle: CameraAngle, confidence: float) -> str | Non
     )
 
 
+def _booth_rejection_reason(confidence: float) -> str:
+    return (
+        "Ditolak: gambar bukan booth pameran "
+        f"(is_exhibition_booth=false, confidence {confidence:.2f}). "
+        "Hanya booth pameran exhibition/trade-show yang diterima."
+    )
+
+
+# Aturan keras non-booth untuk prompt Vision (anti-halusinasi): model DILARANG
+# menutupinya dengan label "booth" bila gambar jelas bukan booth pameran.
+_HARD_REJECTION_RULES = (
+    "HARD REJECTION RULES — langsung tolak (is_exhibition_booth=false) dan DILARANG "
+    "menyebutnya \"porch-style exhibition booth\" atau \"exhibition booth\" bila gambar "
+    "menampilkan: (1) pintu depan, teras/veranda, halaman rumah tinggal, villa, atau "
+    "kabin; (2) fasad gedung permanen, ruko pinggir jalan, trotoar, atau area parkir; "
+    "(3) interior ruangan permanen (ruang tamu, kantor, lobi hotel, restoran); "
+    "(4) homonim booth non-pameran (phone/diner/toll/ticket/guard/DJ/vocal/shower "
+    "booth) atau panggung wedding/ulang tahun; (5) diagram isometric/floorplan/CAD, "
+    "kolase, atau furnitur tunggal tanpa arsitektur booth."
+)
+
+_PASS_RULES = (
+    "SYARAT LOLOS (is_exhibition_booth=true): wajib terlihat struktur booth pameran "
+    "temporer/modular, stand expo, paviliun, atau kios pop-up mal dengan penanda jelas "
+    "(fascia/header booth, backdrop partisi, counter/pedestal pajangan, pencahayaan "
+    "expo, atau latar hall konvensi/atrium mal)."
+)
+
+
 def _build_viewpoint_prompt() -> str:
     return (
-        "Analisis foto booth ini dan tentukan sudut kamera (camera angle).\n"
+        "Analisis foto ini dan nilai DUA hal: sudut kamera (camera angle) dan "
+        "apakah gambar menunjukkan booth pameran exhibition/trade show "
+        "(is_exhibition_booth).\n"
         "Kembalikan SELURUH jawaban sebagai satu objek JSON:\n"
         "{\n"
         '  "camera_angle": "front_straight | side_view | angled_corner | top_down_isometric | closeup | unknown",\n'
         '  "is_front_view": true,\n'
+        '  "is_exhibition_booth": true,\n'
         '  "viewpoint_confidence": 0.9,\n'
+        '  "booth_confidence": 0.9,\n'
         '  "rejection_reason": null\n'
         "}\n"
-        "Definisi: front_straight = booth menghadap kamera lurus ke depan "
+        "Definisi: front_straight = subjek menghadap kamera lurus ke depan "
         "(frontal elevation, simetri kiri-kanan, tanpa perspektif sudut). "
         "side_view = tampak samping. angled_corner = tampak sudut/miring/three-quarter "
         "dengan perspektif. top_down_isometric = tampak atas/isometrik/bird's-eye. "
         "closeup = close-up parsial yang tidak menunjukkan elevasi depan penuh. "
         "unknown = tidak dapat ditentukan. "
         "is_front_view hanya true bila camera_angle == front_straight. "
-        "viewpoint_confidence adalah angka 0.0-1.0 untuk keyakinan sudut tersebut."
+        "is_exhibition_booth hanya true bila syarat lolos booth terpenuhi. "
+        + _HARD_REJECTION_RULES + " " + _PASS_RULES + " "
+        + "viewpoint_confidence dan booth_confidence adalah angka 0.0-1.0 untuk "
+        "keyakinan masing-masing."
     )
 
 
 async def check_front_view(image_bytes: bytes | None) -> dict[str, Any]:
-    """Periksa sudut kamera gambar; hanya `front_straight` yang lolos.
+    """Gate ganda: sudut tampak depan DAN benar-benar booth pameran.
 
+    Lolos hanya bila `is_front_view` dan `is_exhibition_booth` keduanya true.
     Fail-closed: gateway tidak terkonfigurasi / timeout / respons tidak
-    terparse menghasilkan `camera_angle=unknown` (ditolak) dengan alasan yang
-    dapat diulang, bukan melolos diam-diam. Unit test mem-mock fungsi ini.
+    terparse menghasilkan penolakan (sudut unknown + booth false) dengan
+    alasan yang dapat diulang, bukan melolos diam-diam. Unit test mem-mock
+    fungsi ini.
     """
     unavailable = {
         "camera_angle": "unknown",
         "is_front_view": False,
+        "is_exhibition_booth": False,
         "viewpoint_confidence": 0.0,
+        "booth_confidence": 0.0,
         "rejection_reason": (
-            "Ditolak: verifikasi tampak depan tidak tersedia "
+            "Ditolak: verifikasi tampak depan dan booth tidak tersedia "
             "(gateway Vision gagal). Silakan coba lagi."
         ),
     }
@@ -422,14 +486,43 @@ async def check_front_view(image_bytes: bytes | None) -> dict[str, Any]:
 
     camera_angle = _normalize_angle(data.get("camera_angle"))
     confidence = _clamp_confidence(data.get("viewpoint_confidence"))
+    booth_confidence = _clamp_confidence(
+        data.get("booth_confidence", data.get("viewpoint_confidence"))
+    )
     is_front = camera_angle == FRONT_VIEW_ANGLE
+    is_booth = data.get("is_exhibition_booth") is True
     if not is_front:
+        reason = _rejection_reason(camera_angle, confidence)
         model_reason = data.get("rejection_reason")
         if isinstance(model_reason, str) and model_reason.strip():
             logger.info("gate tampak depan menolak (%s, %.2f): %s", camera_angle, confidence, model_reason[:200])
+        return {
+            "camera_angle": camera_angle,
+            "is_front_view": False,
+            "is_exhibition_booth": is_booth,
+            "viewpoint_confidence": confidence,
+            "booth_confidence": booth_confidence,
+            "rejection_reason": reason,
+        }
+    if not is_booth:
+        logger.info(
+            "gate booth menolak (is_exhibition_booth=false, %.2f): %s",
+            booth_confidence,
+            str(data.get("rejection_reason") or "")[:200],
+        )
+        return {
+            "camera_angle": camera_angle,
+            "is_front_view": True,
+            "is_exhibition_booth": False,
+            "viewpoint_confidence": confidence,
+            "booth_confidence": booth_confidence,
+            "rejection_reason": _booth_rejection_reason(booth_confidence),
+        }
     return {
         "camera_angle": camera_angle,
-        "is_front_view": is_front,
+        "is_front_view": True,
+        "is_exhibition_booth": True,
         "viewpoint_confidence": confidence,
-        "rejection_reason": _rejection_reason(camera_angle, confidence),
+        "booth_confidence": booth_confidence,
+        "rejection_reason": None,
     }

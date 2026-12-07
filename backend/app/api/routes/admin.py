@@ -32,7 +32,9 @@ from app.schemas.lora import LoRATrainCreate, LoRA
 from app.schemas.rab import RabConfigUpdate, RabConfig
 from app.services.system_monitor import get_system_metrics
 from app.services.reference_classifier import (
+    NON_BOOTH_LOG_PREFIX,
     NON_FRONT_VIEW_LOG_PREFIX,
+    NonBoothError,
     NonFrontViewError,
     classify_reference,
 )
@@ -189,6 +191,13 @@ async def upload_reference(
         except NonFrontViewError as exc:
             upload_results.append(
                 {"filename": filename, "status": "rejected_non_front_view", "reason": str(exc)}
+            )
+            if first_error is None:
+                first_error = exc
+            continue
+        except NonBoothError as exc:
+            upload_results.append(
+                {"filename": filename, "status": "rejected_non_booth", "reason": str(exc)}
             )
             if first_error is None:
                 first_error = exc
@@ -462,6 +471,8 @@ def _job_to_dict(job: ReferenceHarvestJob) -> dict[str, Any]:
         "rejected_count": job.rejected_count,
         # Penolakan gate tampak depan tercatat sebagai marker di error_log.
         "rejected_non_front_view": error_log.count(NON_FRONT_VIEW_LOG_PREFIX),
+        # Penolakan gate booth (non-booth) juga dari marker (aditif, aman).
+        "rejected_non_booth": error_log.count(NON_BOOTH_LOG_PREFIX),
         "duplicate_count": job.duplicate_count,
         "failed_count": job.failed_count,
         "error_log": job.error_log,

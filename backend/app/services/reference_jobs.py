@@ -18,6 +18,7 @@ from sqlalchemy import delete, select
 from app.db.models import ReferenceCategory, ReferenceHarvestJob
 from app.db.session import AsyncSessionLocal
 from app.services import reference_harvester
+from app.services.booth_policy import PRECISION_STYLE_QUERIES
 
 logger = logging.getLogger("booth.reference_jobs")
 
@@ -115,6 +116,9 @@ async def _bump(
         if job is None:
             return
         job.processed_count = int(job.processed_count or 0) + 1
+        # Kind penolakan kebijakan (rejected_non_front_view / rejected_non_booth)
+        # sengaja hanya menaikkan processed + mencatat marker error_log; jumlah
+        # terpisah dihitung admin dari marker (kontrak kolom tidak berubah).
         if kind == "duplicate":
             job.duplicate_count = int(job.duplicate_count or 0) + 1
         elif kind == "failed":
@@ -171,7 +175,9 @@ async def run_reference_job(
             if not styles:
                 raise RuntimeError("tidak ada style aktif di taxonomy reference_categories")
             for style in styles:
-                keyword = style.name or style.slug
+                # Query presisi SSOT (konteks booth + elevasi) diutamakan;
+                # fallback nama/slug lama (normalisasi booth diharvest_by_keyword).
+                keyword = PRECISION_STYLE_QUERIES.get(style.slug) or style.name or style.slug
                 logger.info("harvest all_styles style=%s max=%s", style.slug, max_per_style)
                 await reference_harvester.harvest_by_keyword(
                     keyword,

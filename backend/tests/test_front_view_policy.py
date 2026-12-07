@@ -54,7 +54,9 @@ def _allow_front_view():
         return {
             "camera_angle": "front_straight",
             "is_front_view": True,
+            "is_exhibition_booth": True,
             "viewpoint_confidence": 0.95,
+            "booth_confidence": 0.95,
             "rejection_reason": None,
         }
 
@@ -140,7 +142,9 @@ def test_check_front_view_angle_matrix(monkeypatch, angle, is_front):
         {
             "camera_angle": angle,
             "is_front_view": is_front,
+            "is_exhibition_booth": True,
             "viewpoint_confidence": 0.88,
+            "booth_confidence": 0.88,
             "rejection_reason": None if is_front else "miring",
         }
     )
@@ -244,7 +248,9 @@ def test_upload_multi_file_partial_success(client, admin_headers, monkeypatch, d
             return {
                 "camera_angle": "front_straight",
                 "is_front_view": True,
+                "is_exhibition_booth": True,
                 "viewpoint_confidence": 0.93,
+                "booth_confidence": 0.93,
                 "rejection_reason": None,
             }
         return {
@@ -378,7 +384,9 @@ def test_harvest_keywords_scans_past_rejections_via_callback(db_path, monkeypatc
         return {
             "camera_angle": "front_straight",
             "is_front_view": True,
+            "is_exhibition_booth": True,
             "viewpoint_confidence": 0.9,
+            "booth_confidence": 0.9,
             "rejection_reason": None,
         }
 

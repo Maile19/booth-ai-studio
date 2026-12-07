@@ -159,10 +159,16 @@ LIGHTING_PRESETS: dict[str, dict[str, Any]] = {
 
 FINISH_DIRECTIVE = (
     "Photorealistic architectural exhibition photography: natural expo hall ambient "
-    "context, realistic textures (wood grain, brushed metal, fabric, painted concrete), "
-    "accurate contact shadows and ambient occlusion, crisp edge highlights, zero "
-    "cartoon/plastic smoothing, wide eye-level commercial trade-show lens, "
-    "35-50mm equivalent at f/8, natural perspective, high-resolution architectural render."
+    "context, exhibition booth / trade show stand with temporary modular expo "
+    "architecture, front elevation composition, realistic textures (wood grain, "
+    "brushed metal, fabric, painted concrete), accurate contact shadows and "
+    "ambient occlusion, crisp edge highlights, zero cartoon/plastic smoothing, "
+    "wide eye-level commercial trade-show lens, 35-50mm equivalent at f/8, "
+    "natural perspective, high-resolution architectural render. AVOID: residential "
+    "houses and porches, permanent building facades, street views, permanent "
+    "interiors, phone/diner/toll booth homonyms, wedding or party stages, "
+    "isometric/floorplan views, and isolated single furniture without booth "
+    "architecture."
 )
 
 BRAND_CLEAN_INVARIANT = (

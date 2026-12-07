@@ -371,7 +371,9 @@ def test_harvester_writes_exclusively_to_curated_reference(monkeypatch):
         return {
             "camera_angle": "front_straight",
             "is_front_view": True,
+            "is_exhibition_booth": True,
             "viewpoint_confidence": 0.95,
+            "booth_confidence": 0.95,
             "rejection_reason": None,
         }
 

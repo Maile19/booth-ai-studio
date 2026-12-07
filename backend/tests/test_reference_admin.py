@@ -317,7 +317,9 @@ def test_ingest_urls_stores_rows_with_auto_approve_false(
         return {
             "camera_angle": "front_straight",
             "is_front_view": True,
+            "is_exhibition_booth": True,
             "viewpoint_confidence": 0.95,
+            "booth_confidence": 0.95,
             "rejection_reason": None,
         }
 
@@ -363,7 +365,9 @@ def test_upload_honors_auto_approve_and_quality_threshold(
         return {
             "camera_angle": "front_straight",
             "is_front_view": True,
+            "is_exhibition_booth": True,
             "viewpoint_confidence": 0.95,
+            "booth_confidence": 0.95,
             "rejection_reason": None,
         }
 
