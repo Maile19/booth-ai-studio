@@ -33,9 +33,7 @@ from app.schemas.rab import RabConfigUpdate, RabConfig
 from app.services.system_monitor import get_system_metrics
 from app.services.reference_classifier import (
     NON_BOOTH_LOG_PREFIX,
-    NON_FRONT_VIEW_LOG_PREFIX,
     NonBoothError,
-    NonFrontViewError,
     classify_reference,
 )
 from app.services.reference_harvester import store_uploaded_image
@@ -154,14 +152,14 @@ async def upload_reference(
     file: Optional[UploadFile] = File(default=None),
     auto_approve: bool = Form(default=True),
 ):
-    """Upload satu/lebih gambar ke kanonik, gate tampak depan, proses, klasifikasi.
+    """Upload satu/lebih gambar ke kanonik, gate booth, proses, klasifikasi.
 
     Mendukung field `file` tunggal maupun `files` multi-file. `auto_approve`
     dipatuhi ketat: False => pending (meski vision valid), True => keputusan
-    vision/quality. Sukses parsial didukung: file tampak depan diterima,
-    file miring ditolak dengan alasan per-file. Respons mencakup record pertama
-    yang berhasil (field referensi di level atas, kompatibel klien lama) plus
-    `upload_results` per file.
+    vision/quality. Sukses parsial didukung: file booth (sudut apa pun)
+    diterima, file non-booth ditolak dengan alasan per-file. Respons mencakup
+    record pertama yang berhasil (field referensi di level atas, kompatibel
+    klien lama) plus `upload_results` per file.
     """
     uploads: list[UploadFile] = []
     if file is not None:
@@ -188,13 +186,6 @@ async def upload_reference(
                 auto_approve=auto_approve,
                 auto_classify=True,
             )
-        except NonFrontViewError as exc:
-            upload_results.append(
-                {"filename": filename, "status": "rejected_non_front_view", "reason": str(exc)}
-            )
-            if first_error is None:
-                first_error = exc
-            continue
         except NonBoothError as exc:
             upload_results.append(
                 {"filename": filename, "status": "rejected_non_booth", "reason": str(exc)}
@@ -469,9 +460,7 @@ def _job_to_dict(job: ReferenceHarvestJob) -> dict[str, Any]:
         "approved_count": job.approved_count,
         "pending_count": job.pending_count,
         "rejected_count": job.rejected_count,
-        # Penolakan gate tampak depan tercatat sebagai marker di error_log.
-        "rejected_non_front_view": error_log.count(NON_FRONT_VIEW_LOG_PREFIX),
-        # Penolakan gate booth (non-booth) juga dari marker (aditif, aman).
+        # Penolakan gate booth (non-booth) dari marker (aditif, aman).
         "rejected_non_booth": error_log.count(NON_BOOTH_LOG_PREFIX),
         "duplicate_count": job.duplicate_count,
         "failed_count": job.failed_count,

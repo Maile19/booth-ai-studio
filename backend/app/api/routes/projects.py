@@ -144,26 +144,137 @@ async def apply_reference(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> ProjectDetail:
+    """Terapkan referensi + generate base kanvas kosong via Meta AI.
+
+    Tiga kasus (selalu HTTP 200, tidak pernah 5xx akibat provider):
+      A. Tanpa MODEL_API_KEY  -> reference_id diupdate, base_canvas_url
+         dikosongkan (referensi mentah tampil bersih), status skipped_no_key.
+      B. Generate gagal       -> TIDAK ADA TULISAN SAMA SEKALI; kanvas lama
+         (reference_id + base_canvas_url) utuh, status failed + warning.
+      C. Sukses               -> reference_id + base_canvas_url diupdate,
+         status generated.
+    """
+    from app.services.meta_ai_image import (
+        MetaAIError,
+        generate_empty_booth,
+        load_reference_bytes,
+        resolve_meta_config,
+    )
+
     project = await db.get(Project, project_id)
     if not project or project.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project tidak ditemukan")
-    
+
     reference = await db.get(CuratedReference, payload.reference_id)
     if not reference or reference.status != "approved":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Referensi tidak valid")
-    
+
+    # Tangkap user_id SEKARANG: rollback Kasus B meng-expire objek `user`
+    # sehingga akses atributnya sesudah rollback memicu MissingGreenlet.
+    user_id = user.id
+
+    async def _detail(
+        status: str | None = None,
+        warning: str | None = None,
+        ref_url_override: str | None = None,
+    ) -> ProjectDetail:
+        asset_count = await db.scalar(select(func.count(UserAsset.id)).where(UserAsset.user_id == user_id))
+        placement_count = await db.scalar(select(func.count(CanvasPlacement.id)).where(CanvasPlacement.project_id == project.id))
+        ref_url = ref_url_override
+        if ref_url is None and project.reference_id:
+            current = await db.get(CuratedReference, project.reference_id)
+            if current:
+                ref_url = current.image_url
+        return ProjectDetail(
+            **ProjectRead.model_validate(project).model_dump(),
+            asset_count=int(asset_count or 0),
+            placement_count=int(placement_count or 0),
+            reference_image_url=ref_url,
+            meta_ai_status=status,
+            meta_ai_warning=warning,
+        )
+
+    # --- Kasus A: provider tidak dikonfigurasi -> referensi mentah saja.
+    if resolve_meta_config() is None:
+        project.reference_id = reference.id
+        project.base_canvas_url = None
+        await db.commit()
+        await db.refresh(project)
+        logger.info("apply-reference tanpa Meta AI | project=%s | ref=%s", project_id, reference.id)
+        return await _detail(
+            status="skipped_no_key",
+            warning=(
+                "Kunci Meta AI belum dikonfigurasi — referensi mentah diterapkan "
+                "tanpa generate booth kosong."
+            ),
+            ref_url_override=reference.image_url,
+        )
+
+    # --- Muat bytes referensi; gagal muat = Kasus B (tanpa tulisan).
+    ref_bytes = await load_reference_bytes(reference.image_url)
+    if not ref_bytes:
+        logger.warning(
+            "apply-reference gagal muat referensi | project=%s | ref=%s | kanvas lama utuh",
+            project_id, reference.id,
+        )
+        return await _detail(
+            status="failed",
+            warning="Gagal memuat gambar referensi — kanvas lama tidak diubah.",
+        )
+
+    try:
+        result = await generate_empty_booth(
+            reference_bytes=ref_bytes,
+            project_id=project.id,
+            booth_width_cm=project.booth_width_cm,
+            booth_length_cm=project.booth_length_cm,
+            booth_height_cm=project.booth_height_cm,
+            booth_type=project.booth_type,
+            caption=reference.caption_text,
+            category_slug=reference.category_slug,
+            primary_style_slug=reference.primary_style_slug,
+            prompt_blueprint=reference.prompt_blueprint,
+            lighting_profile=reference.lighting_profile,
+        )
+    except MetaAIError as exc:
+        # --- Kasus B: KANVAS LAMA UTUH (tanpa commit apa pun).
+        logger.warning(
+            "apply-reference Meta AI gagal | project=%s | ref=%s | reason=%s",
+            project_id, reference.id, exc.detail,
+        )
+        # Pastikan tidak ada perubahan menggantung sebelum membangun respons.
+        await db.rollback()
+        await db.refresh(project)
+        return await _detail(
+            status="failed",
+            warning=(
+                "Generate booth kosong gagal — kanvas lama tidak diubah. "
+                "Silakan coba lagi."
+            ),
+        )
+    except Exception:  # noqa: BLE001 - kontrak: provider tidak boleh 5xx
+        logger.exception(
+            "apply-reference error tak terduga | project=%s | ref=%s", project_id, reference.id
+        )
+        await db.rollback()
+        await db.refresh(project)
+        return await _detail(
+            status="failed",
+            warning="Generate booth kosong gagal — kanvas lama tidak diubah.",
+        )
+
+    # --- Kasus C: sukses -> update referensi + base kanvas.
     project.reference_id = reference.id
+    project.base_canvas_url = result.image_url
     await db.commit()
     await db.refresh(project)
-    
-    asset_count = await db.scalar(select(func.count(UserAsset.id)).where(UserAsset.user_id == user.id))
-    placement_count = await db.scalar(select(func.count(CanvasPlacement.id)).where(CanvasPlacement.project_id == project.id))
-    
-    return ProjectDetail(
-        **ProjectRead.model_validate(project).model_dump(),
-        asset_count=int(asset_count or 0),
-        placement_count=int(placement_count or 0),
-        reference_image_url=reference.image_url,
+    logger.info(
+        "apply-reference generated | project=%s | ref=%s | base=%s | %dms",
+        project_id, reference.id, result.storage_key, result.render_time_ms,
+    )
+    return await _detail(
+        status="generated",
+        ref_url_override=reference.image_url,
     )
 
 @router.get("/{project_id}/ar-preview")

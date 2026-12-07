@@ -8,6 +8,7 @@ import {
   apiGetReference,
   apiSend,
   exportProjectPdf,
+  resolveBaseCanvasUrl,
   updateProjectLighting,
   type Asset,
   type LightingPreset,
@@ -152,6 +153,12 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
   const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(
     project.reference_image_url ?? null,
   );
+  // Base kanvas aktif hasil generate Meta AI (null = pakai referensi mentah).
+  const [baseCanvasUrl, setBaseCanvasUrl] = useState<string | null>(
+    project.base_canvas_url ?? null,
+  );
+  // Peringatan non-blokir dari apply-reference (toast kuning, kanvas tidak diubah).
+  const [metaNotice, setMetaNotice] = useState<string | null>(null);
   const [selectedReference, setSelectedReference] = useState<ReferenceItem | null>(() =>
     project.reference_image_url
       ? {
@@ -237,11 +244,13 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
   async function clearSelectedReference() {
     try {
       // ProjectUpdate.reference_id menerima null secara eksplisit; PATCH ini
-      // mengosongkan referensi di DB tanpa mengubah field lain.
+      // mengosongkan referensi di DB tanpa mengubah field lain. Base generate
+      // sengaja dipertahankan (non-destruktif): ia adalah kanvas kerja aktif.
       await apiSend("PATCH", `/projects/${project.id}`, { reference_id: null });
       setSelectedReference(null);
       setReferenceImageUrl(null);
       setReferenceError(null);
+      setMetaNotice(null);
     } catch (err) {
       setReferenceError(err instanceof Error ? err.message : "Gagal menghapus referensi");
     }
@@ -633,6 +642,13 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
 
   const scale = pxPerCm(booth);
 
+  // Kanvas 2D aktif: base generate diutamakan, lalu referensi mentah.
+  const activeCanvasUrl = resolveBaseCanvasUrl({
+    base_canvas_url: baseCanvasUrl,
+    reference_image_url: referenceImageUrl,
+  });
+  const isGeneratedBase = baseCanvasUrl != null;
+
   const activeReference = selectedReference;
   const activeStyleSlug =
     activeReference?.category_slug || activeReference?.category_slugs?.[0] || "";
@@ -736,7 +752,8 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
             onChange={(id, patch) => update(id, patch, { save: false })}
             onCommit={scheduleSave}
             onGestureStart={snapshot}
-            referenceImageUrl={referenceImageUrl}
+            referenceImageUrl={activeCanvasUrl}
+            isGeneratedBase={isGeneratedBase}
           />
         </div>
 
@@ -780,9 +797,14 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
                     <span className="rounded-full bg-gradient-to-r from-cyan-400/15 to-fuchsia-400/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 ring-1 ring-inset ring-cyan-300/25">
                       {activeStyleLabel || "Referensi"}
                     </span>
+                    {isGeneratedBase && (
+                      <span className="rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-100">
+                        Base Generate
+                      </span>
+                    )}
                   </div>
                   <p className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
-                    {activeReference.category_slugs?.join(" · ") || activeReference.category_slug || "BackgroundLayer · opacity 0.6"}
+                    {activeReference.category_slugs?.join(" · ") || activeReference.category_slug || (isGeneratedBase ? "BackgroundLayer · opacity 1.0" : "BackgroundLayer · opacity 0.6")}
                   </p>
                 </div>
                 <button
@@ -825,6 +847,19 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
           </div>
           {referenceError && (
             <p className="mt-2 text-[10px] text-red-300">{referenceError}</p>
+          )}
+          {metaNotice && (
+            <div className="mt-2 flex items-start justify-between gap-2 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3 py-2">
+              <p className="text-[10px] leading-relaxed text-amber-100">{metaNotice}</p>
+              <button
+                type="button"
+                onClick={() => setMetaNotice(null)}
+                aria-label="Tutup peringatan"
+                className="shrink-0 rounded-full border border-amber-300/30 px-2 py-0.5 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-400/20"
+              >
+                ✕
+              </button>
+            </div>
           )}
         </div>
 
@@ -1159,10 +1194,14 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
         onDeleted={(referenceId) => {
           if (selectedReference?.id === referenceId) void clearSelectedReference();
         }}
-        onApplied={(reference) => {
+        onApplied={(reference, detail) => {
           setSelectedReference(reference);
-          setReferenceImageUrl(reference.image_url);
+          setReferenceImageUrl(detail.reference_image_url ?? reference.image_url);
+          // Base generate dari server (null = fallback referensi mentah).
+          setBaseCanvasUrl(detail.base_canvas_url ?? null);
           setReferenceError(null);
+          // Warning non-destruktif (failed/skipped_no_key): toast kuning saja.
+          setMetaNotice(detail.meta_ai_warning ?? null);
         }}
       />
     </section>

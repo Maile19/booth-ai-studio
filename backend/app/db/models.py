@@ -57,6 +57,9 @@ class Project(Base):
     reference_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("curated_references.id"), nullable=True, index=True
     )
+    # Base kanvas 2D aktif: URL storage PERSISTEN hasil generate Meta AI
+    # (booth kosong menghadap depan). NULL = pakai reference_image_url mentah.
+    base_canvas_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     lighting_preset: Mapped[str] = mapped_column(
         String(50), nullable=False, default="expo_bright", server_default="expo_bright"
     )

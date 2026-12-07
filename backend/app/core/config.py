@@ -27,6 +27,9 @@ _EXTERNAL_SERVICE_ENV_KEYS = (
     "VISION_GATEWAY_URL",
     "VISION_GATEWAY_API_KEY",
     "VISION_GATEWAY_MODEL",
+    "MODEL_API_KEY",
+    "META_AI_BASE_URL",
+    "META_AI_IMAGE_MODEL",
 )
 
 
@@ -122,6 +125,13 @@ class Settings(BaseSettings):
     lora_training_api_key: str | None = None
     # Saat True, render selalu memakai MockRenderAdapter (tanpa jaringan/GPU).
     ai_render_force_mock: bool = False
+    # Meta AI image provider (muse-image-1.0) untuk generate base kanvas kosong.
+    # MODEL_API_KEY wajib di backend/.env; tidak pernah dilog (lihat meta_ai_image).
+    model_api_key: str | None = None
+    meta_ai_base_url: str = "https://api.meta.ai/v1"
+    meta_ai_image_model: str = "muse-image-1.0"
+    # Batas baca Meta AI; 150s aman di bawah proxy_read_timeout Nginx 180s.
+    meta_ai_timeout_seconds: float = 150.0
     webhook_hmac_secret: str = "default_secret_for_dev_only"
 
     jwt_secret: str = "change-me-to-32-random-bytes-hex"
@@ -142,6 +152,7 @@ class Settings(BaseSettings):
         "lora_training_api_url",
         "asset_classify_api_url",
         "vision_gateway_url",
+        "model_api_key",
         mode="before",
     )
     @classmethod
@@ -152,6 +163,29 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("meta_ai_base_url", "meta_ai_image_model", mode="before")
+    @classmethod
+    def _normalize_meta_ai_value(cls, value: Any, info) -> Any:
+        """String kosong pada env Meta AI kembali ke default bawaan."""
+        if value is None or (isinstance(value, str) and not value.strip()):
+            defaults = {
+                "meta_ai_base_url": "https://api.meta.ai/v1",
+                "meta_ai_image_model": "muse-image-1.0",
+            }
+            return defaults.get(info.field_name, value)
+        return value
+
+    @field_validator("meta_ai_base_url")
+    @classmethod
+    def _validate_meta_ai_base_url(cls, value: str) -> str:
+        """Base URL Meta AI wajib http(s); dinormalisasi tanpa trailing slash."""
+        parsed = urlparse(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError(
+                f"META_AI_BASE_URL tidak valid: {value!r} (wajib http(s)://host[/v1])"
+            )
+        return value.strip().rstrip("/")
 
     @field_validator("bg_removal_api_url", "gpu_render_api_url", "lora_training_api_url")
     @classmethod

@@ -11,7 +11,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 
-import { apiDelete, apiGet, apiPostJson, type ProjectDetail } from "@/lib/api";
+import { apiDelete, apiGet, applyReference, type ProjectDetail } from "@/lib/api";
 import { LIGHTING_PRESETS } from "@/lib/canvas";
 
 export type ReferenceItem = {
@@ -64,7 +64,7 @@ type Props = {
   isOpen: boolean;
   isAdmin?: boolean;
   onClose: () => void;
-  onApplied: (reference: ReferenceItem) => void;
+  onApplied: (reference: ReferenceItem, detail: ProjectDetail) => void;
   onDeleted?: (referenceId: string) => void;
 };
 
@@ -235,10 +235,8 @@ export function ReferenceSelectorModal({
     setApplyingId(reference.id);
     setError(null);
     try {
-      await apiPostJson<ProjectDetail>(`/projects/${projectId}/apply-reference`, {
-        reference_id: reference.id,
-      });
-      onApplied(reference);
+      const detail = await applyReference(projectId, reference.id);
+      onApplied(reference, detail);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal menerapkan referensi");
@@ -487,8 +485,11 @@ export function ReferenceSelectorModal({
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#05050A]/85 via-transparent to-transparent" />
                       {applyingId === reference.id && (
-                        <div className="absolute inset-0 flex items-center justify-center bg-[#05050A]/65 text-[11px] font-semibold text-cyan-100 backdrop-blur-sm">
-                          Menerapkan…
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#05050A]/65 px-4 text-center backdrop-blur-sm">
+                          <span className="h-5 w-5 animate-spin rounded-full border-2 border-cyan-300/30 border-t-cyan-100" />
+                          <span className="text-[11px] font-semibold text-cyan-100">
+                            Menghasilkan base booth kosong menghadap depan…
+                          </span>
                         </div>
                       )}
                     </div>
@@ -517,7 +518,7 @@ export function ReferenceSelectorModal({
                             : "border-cyan-300/20 bg-cyan-400/10 text-cyan-200 group-hover:border-cyan-200/50 group-hover:bg-cyan-400/20"
                         }`}
                       >
-                        {applyingId === reference.id ? "⏳ Menerapkan…" : "Terapkan Referensi"}
+                        {applyingId === reference.id ? "⏳ Menghasilkan base kosong…" : "Terapkan Referensi"}
                       </span>
                     </div>
                   </article>

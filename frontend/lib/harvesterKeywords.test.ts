@@ -35,6 +35,10 @@ describe("taksonomi kata kunci harvester", () => {
     expect(HARVEST_KEYWORD_CATEGORIES.find((c) => c.id === "framing")?.keywords).toContain(
       "front view",
     );
+    // Katalog menerima semua sudut kamera, bukan hanya tampak depan.
+    expect(HARVEST_KEYWORD_CATEGORIES.find((c) => c.id === "framing")?.keywords).toEqual(
+      expect.arrayContaining(["side view", "three-quarter view", "angled corner view"]),
+    );
   });
 
   it("seluruh kata kunci unik dan tidak memiliki duplikat lintas kategori", () => {

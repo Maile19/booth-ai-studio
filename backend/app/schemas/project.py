@@ -49,6 +49,7 @@ class ProjectRead(BaseModel):
     booth_height_cm: int
     booth_type: BoothType
     reference_id: str | None
+    base_canvas_url: str | None = None
     lighting_preset: str
     light_intensity: float
     light_warmth: float
@@ -83,3 +84,8 @@ class ProjectDetail(ProjectRead):
     asset_count: int = 0
     placement_count: int = 0
     reference_image_url: str | None = None
+    # Status generate base kanvas Meta AI: generated | skipped_no_key | failed.
+    # None = endpoint lama/tanpa generate (kompatibel mundur).
+    meta_ai_status: str | None = None
+    # Peringatan ringkas Bahasa Indonesia untuk toast frontend (None bila OK).
+    meta_ai_warning: str | None = None

@@ -116,9 +116,9 @@ async def _bump(
         if job is None:
             return
         job.processed_count = int(job.processed_count or 0) + 1
-        # Kind penolakan kebijakan (rejected_non_front_view / rejected_non_booth)
-        # sengaja hanya menaikkan processed + mencatat marker error_log; jumlah
-        # terpisah dihitung admin dari marker (kontrak kolom tidak berubah).
+        # Kind penolakan kebijakan (rejected_non_booth) sengaja hanya
+        # menaikkan processed + mencatat marker error_log; jumlah terpisah
+        # dihitung admin dari marker (kontrak kolom tidak berubah).
         if kind == "duplicate":
             job.duplicate_count = int(job.duplicate_count or 0) + 1
         elif kind == "failed":

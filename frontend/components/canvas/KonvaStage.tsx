@@ -47,6 +47,8 @@ type Props = {
   light_warmth: number;
   light_ambience: number;
   referenceImageUrl?: string | null;
+  /** True bila base adalah hasil generate Meta AI (tampil penuh, bukan overlay redup). */
+  isGeneratedBase?: boolean;
   onSelect: (id: string | null) => void;
   onChange: (id: string, patch: Partial<PlacementLike>) => void;
   onCommit: () => void;
@@ -109,6 +111,7 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
     light_warmth,
     light_ambience,
     referenceImageUrl,
+    isGeneratedBase = false,
     onSelect,
     onChange,
     onCommit,
@@ -253,7 +256,7 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
             width={box.width}
             height={box.height}
             image={refImageNode}
-            opacity={0.6}
+            opacity={isGeneratedBase ? 1.0 : 0.6}
           />
         )}
 

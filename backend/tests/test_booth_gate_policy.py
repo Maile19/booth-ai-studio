@@ -1,12 +1,12 @@
-"""Kebijakan tampak depan (front-view only) untuk seluruh ingesti referensi.
+"""Kebijakan gate booth pameran (booth-only) untuk seluruh ingesti referensi.
 
 Cakupan:
-  * Pengayaan query harvester: bias tampak depan, tanpa duplikasi istilah.
-  * Gate `check_front_view`: hanya front_straight lolos; samping/sudut/
-    atas-isometrik/closeup/unknown ditolak; gagal Vision fail-closed.
-  * `_store_reference` menolak TANPA insert DB dan TANPA file orphan.
+  * Pengayaan query harvester: konteks booth saja, TANPA bias sudut kamera.
+  * Gate `check_booth_only`: sudut apa pun lolos selama is_exhibition_booth;
+    non-booth ditolak; gagal Vision fail-closed.
+  * `_store_reference` menolak non-booth TANPA insert DB dan TANPA file orphan.
   * Upload multi-file: sukses parsial (1 diterima + 1 ditolak) dengan
-    hasil per-file; ingest URL menolak non-front-view.
+    hasil per-file; ingest URL menolak non-booth.
 """
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ from app.core.config import settings
 from app.db.models import CuratedReference
 from app.services import reference_classifier, reference_harvester
 from app.services.reference_classifier import (
-    NON_FRONT_VIEW_LOG_PREFIX,
-    NonFrontViewError,
-    check_front_view,
+    NON_BOOTH_LOG_PREFIX,
+    NonBoothError,
+    check_booth_only,
 )
 from app.storage import get_storage
 
@@ -49,13 +49,10 @@ def _png_bytes(color=(30, 120, 90), size=(800, 600), variant: int = 0) -> bytes:
     return buffer.getvalue()
 
 
-def _allow_front_view():
+def _allow_booth():
     async def _gate(image_bytes: bytes | None) -> dict:
         return {
-            "camera_angle": "front_straight",
-            "is_front_view": True,
             "is_exhibition_booth": True,
-            "viewpoint_confidence": 0.95,
             "booth_confidence": 0.95,
             "rejection_reason": None,
         }
@@ -63,13 +60,12 @@ def _allow_front_view():
     return _gate
 
 
-def _reject_gate(camera_angle: str, confidence: float = 0.9):
+def _reject_gate(reason: str = "Ditolak: gambar bukan booth pameran"):
     async def _gate(image_bytes: bytes | None) -> dict:
         return {
-            "camera_angle": camera_angle,
-            "is_front_view": False,
-            "viewpoint_confidence": confidence,
-            "rejection_reason": f"Ditolak: gambar bukan tampak depan (terdeteksi: {camera_angle})",
+            "is_exhibition_booth": False,
+            "booth_confidence": 0.1,
+            "rejection_reason": reason,
         }
 
     return _gate
@@ -90,27 +86,31 @@ def _reference_count(db_path) -> int:
 
 
 @pytest.mark.parametrize(
-    "keyword, expected_suffix",
+    "keyword",
     [
-        ("minimalist booth", reference_harvester.FRONT_VIEW_QUERY_SUFFIX),
-        ("eco wood booth front view", None),
-        ("industrial booth FRONTAL elevation", None),
-        ("luxury booth straight on", None),
-        ("cosmetic booth tampak depan", None),
+        "minimalist booth",
+        "eco wood booth front view",
+        "industrial booth side view",
+        "luxury booth three-quarter",
     ],
 )
-def test_enrich_search_query_adds_front_view_bias_without_duplicates(keyword, expected_suffix):
+def test_enrich_search_query_has_booth_context_without_angle_bias(keyword):
+    from app.services.booth_policy import has_booth_context
+
     enriched = reference_harvester.enrich_search_query(keyword)
-    assert enriched.startswith(keyword)
-    if expected_suffix is None:
-        assert enriched == keyword
-    else:
-        assert enriched.endswith(expected_suffix)
-        assert enriched.lower().count("front view") == 1
+    assert "front view straight on elevation" not in enriched
+    assert has_booth_context(enriched)
+    # Idempoten: pengayaan ganda tidak menggandakan konteks.
+    assert reference_harvester.enrich_search_query(enriched) == enriched
+
+
+def test_enrich_search_query_appends_booth_when_missing():
+    enriched = reference_harvester.enrich_search_query("industrial raw")
+    assert enriched.count("exhibition booth") == 1
 
 
 # --------------------------------------------------------------------------- #
-# Gate: matriks sudut (tanpa jaringan; gateway dimock)                       #
+# Gate: matriks booth (tanpa jaringan; gateway dimock)                        #
 # --------------------------------------------------------------------------- #
 
 
@@ -124,52 +124,45 @@ def _mock_gateway(monkeypatch, raw: str | None):
     )
 
 
-@pytest.mark.parametrize(
-    "angle, is_front",
-    [
-        ("front_straight", True),
-        ("side_view", False),
-        ("angled_corner", False),
-        ("top_down_isometric", False),
-        ("closeup", False),
-        ("unknown", False),
-        ("Front Elevation", True),  # alias longgar dari model
-        ("Tiga/empat sudut", False),  # tidak dikenal -> unknown -> ditolak
-    ],
-)
-def test_check_front_view_angle_matrix(monkeypatch, angle, is_front):
+@pytest.mark.parametrize("is_booth", [True, False])
+def test_check_booth_only_matrix(monkeypatch, is_booth):
     raw = json.dumps(
         {
-            "camera_angle": angle,
-            "is_front_view": is_front,
-            "is_exhibition_booth": True,
-            "viewpoint_confidence": 0.88,
+            # Field sudut (bila dikirim model lama) wajib diabaikan total.
+            "camera_angle": "side_view",
+            "is_front_view": False,
+            "is_exhibition_booth": is_booth,
             "booth_confidence": 0.88,
-            "rejection_reason": None if is_front else "miring",
+            "rejection_reason": None if is_booth else "rumah",
         }
     )
     _mock_gateway(monkeypatch, raw)
-    result = asyncio.run(check_front_view(_png_bytes()))
-    assert result["is_front_view"] is is_front
-    if is_front:
-        assert result["camera_angle"] == "front_straight"
+    result = asyncio.run(check_booth_only(_png_bytes()))
+    assert result["is_exhibition_booth"] is is_booth
+    assert "camera_angle" not in result
+    assert "is_front_view" not in result
+    if is_booth:
         assert result["rejection_reason"] is None
     else:
-        assert result["rejection_reason"] and "bukan tampak depan" in result["rejection_reason"]
-        assert 0.0 <= result["viewpoint_confidence"] <= 1.0
+        assert result["rejection_reason"] and "bukan booth pameran" in result["rejection_reason"]
+        assert 0.0 <= result["booth_confidence"] <= 1.0
 
 
-def test_check_front_view_fail_closed_on_gateway_failure(monkeypatch):
+def test_check_booth_only_fail_closed_on_gateway_failure(monkeypatch):
     _mock_gateway(monkeypatch, None)
-    result = asyncio.run(check_front_view(_png_bytes()))
-    assert result["is_front_view"] is False
-    assert result["camera_angle"] == "unknown"
+    result = asyncio.run(check_booth_only(_png_bytes()))
+    assert result["is_exhibition_booth"] is False
     assert result["rejection_reason"]
 
 
-def test_check_front_view_fail_closed_on_invalid_json(monkeypatch):
+def test_check_booth_only_fail_closed_on_invalid_json(monkeypatch):
     _mock_gateway(monkeypatch, "bukan json sama sekali")
-    assert asyncio.run(check_front_view(_png_bytes()))["is_front_view"] is False
+    assert asyncio.run(check_booth_only(_png_bytes()))["is_exhibition_booth"] is False
+
+
+def test_check_booth_only_fail_closed_without_bytes(monkeypatch):
+    _mock_gateway(monkeypatch, json.dumps({"is_exhibition_booth": True}))
+    assert asyncio.run(check_booth_only(None))["is_exhibition_booth"] is False
 
 
 # --------------------------------------------------------------------------- #
@@ -177,15 +170,15 @@ def test_check_front_view_fail_closed_on_invalid_json(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 
-def test_store_reference_rejects_non_front_view_without_db_or_files(db_path, monkeypatch):
-    monkeypatch.setattr(reference_classifier, "check_front_view", _reject_gate("angled_corner"))
+def test_store_reference_rejects_non_booth_without_db_or_files(db_path, monkeypatch):
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _reject_gate())
     before = _reference_count(db_path)
     storage_root = Path(settings.storage_local_root).resolve()
-    with pytest.raises(NonFrontViewError):
+    with pytest.raises(NonBoothError):
         asyncio.run(
             reference_harvester._store_reference(
                 data=_png_bytes(variant=2),
-                filename="rejected-angle.png",
+                filename="rejected-house.png",
                 source_url=None,
                 caption="rejected",
                 auto_approve=True,
@@ -201,8 +194,8 @@ def test_store_reference_rejects_non_front_view_without_db_or_files(db_path, mon
     assert not (storage_root / "references" / "thumbs" / f"{digest}.webp").exists()
 
 
-def test_store_reference_accepts_front_view(db_path, monkeypatch):
-    monkeypatch.setattr(reference_classifier, "check_front_view", _allow_front_view())
+def test_store_reference_accepts_booth_any_angle(db_path, monkeypatch):
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _allow_booth())
     storage = get_storage()
     suffix = uuid.uuid4().hex[:8]
     try:
@@ -211,21 +204,21 @@ def test_store_reference_accepts_front_view(db_path, monkeypatch):
                 data=_png_bytes((200, 40, 40), variant=1),
                 filename=f"accepted-{suffix}.png",
                 source_url=None,
-                caption=f"fv-accept-{suffix}",
+                caption=f"booth-accept-{suffix}",
                 auto_approve=True,
                 auto_classify=False,
             )
         )
         assert result["kind"] == "created"
-        url = asyncio.run(storage.save(f"references/full/fv-probe-{suffix}.webp", b"probe", "image/webp"))
-        assert url.endswith(f"fv-probe-{suffix}.webp")
+        url = asyncio.run(storage.save(f"references/full/booth-probe-{suffix}.webp", b"probe", "image/webp"))
+        assert url.endswith(f"booth-probe-{suffix}.webp")
     finally:
         # Jangan cemari DB sesi-bersama untuk test file berikutnya.
         engine = create_engine(f"sqlite:///{db_path}", future=True)
         try:
             with Session(engine) as session:
                 for row in session.scalars(
-                    select(CuratedReference).where(CuratedReference.caption_text == f"fv-accept-{suffix}")
+                    select(CuratedReference).where(CuratedReference.caption_text == f"booth-accept-{suffix}")
                 ).all():
                     session.delete(row)
                 session.commit()
@@ -243,31 +236,27 @@ def test_upload_multi_file_partial_success(client, admin_headers, monkeypatch, d
 
     async def _selective_gate(image_bytes: bytes | None) -> dict:
         calls["count"] += 1
-        # File pertama lolos, sisanya ditolak sudut.
+        # File pertama lolos, sisanya ditolak booth.
         if calls["count"] == 1:
             return {
-                "camera_angle": "front_straight",
-                "is_front_view": True,
                 "is_exhibition_booth": True,
-                "viewpoint_confidence": 0.93,
                 "booth_confidence": 0.93,
                 "rejection_reason": None,
             }
         return {
-            "camera_angle": "angled_corner",
-            "is_front_view": False,
-            "viewpoint_confidence": 0.91,
-            "rejection_reason": "Ditolak: gambar bukan tampak depan (terdeteksi: sudut)",
+            "is_exhibition_booth": False,
+            "booth_confidence": 0.1,
+            "rejection_reason": "Ditolak: gambar bukan booth pameran",
         }
 
-    monkeypatch.setattr(reference_classifier, "check_front_view", _selective_gate)
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _selective_gate)
 
     response = client.post(
         "/api/admin/references/upload",
         data={"auto_approve": "true"},
         files=[
-            ("files", ("front-ok.png", _png_bytes((10, 200, 60), variant=0), "image/png")),
-            ("files", ("angled-no.png", _png_bytes((60, 10, 200), variant=1), "image/png")),
+            ("files", ("booth-ok.png", _png_bytes((10, 200, 60), variant=0), "image/png")),
+            ("files", ("house-no.png", _png_bytes((60, 10, 200), variant=1), "image/png")),
         ],
         headers=admin_headers,
     )
@@ -277,9 +266,9 @@ def test_upload_multi_file_partial_success(client, admin_headers, monkeypatch, d
     try:
         assert body["status"] in {"approved", "pending"}
         results = {item["filename"]: item for item in body["upload_results"]}
-        assert results["front-ok.png"]["status"] in {"created", "duplicate"}
-        assert results["angled-no.png"]["status"] == "rejected_non_front_view"
-        assert "bukan tampak depan" in results["angled-no.png"]["reason"]
+        assert results["booth-ok.png"]["status"] in {"created", "duplicate"}
+        assert results["house-no.png"]["status"] == "rejected_non_booth"
+        assert "bukan booth pameran" in results["house-no.png"]["reason"]
     finally:
         if created_id:
             engine = create_engine(f"sqlite:///{db_path}", future=True)
@@ -293,25 +282,25 @@ def test_upload_multi_file_partial_success(client, admin_headers, monkeypatch, d
                 engine.dispose()
 
 
-def test_upload_all_non_front_view_returns_422_with_reason(client, admin_headers, monkeypatch):
-    monkeypatch.setattr(reference_classifier, "check_front_view", _reject_gate("side_view"))
+def test_upload_all_non_booth_returns_422_with_reason(client, admin_headers, monkeypatch):
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _reject_gate())
     response = client.post(
         "/api/admin/references/upload",
         data={"auto_approve": "true"},
-        files={"file": ("side.png", _png_bytes((200, 200, 10), variant=2), "image/png")},
+        files={"file": ("facade.png", _png_bytes((200, 200, 10), variant=2), "image/png")},
         headers=admin_headers,
     )
     assert response.status_code == 422, response.text
-    assert "bukan tampak depan" in response.text
+    assert "bukan booth pameran" in response.text
 
 
 # --------------------------------------------------------------------------- #
-# Ingest URL: penolakan tercatat sebagai rejected_non_front_view              #
+# Ingest URL: penolakan tercatat sebagai rejected_non_booth                   #
 # --------------------------------------------------------------------------- #
 
 
-def test_ingest_url_rejected_non_front_view_records_marker(db_path, monkeypatch):
-    monkeypatch.setattr(reference_classifier, "check_front_view", _reject_gate("top_down_isometric"))
+def test_ingest_url_rejected_non_booth_records_marker(db_path, monkeypatch):
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _reject_gate())
     before = _reference_count(db_path)
     seen: list[dict] = []
 
@@ -348,15 +337,15 @@ def test_ingest_url_rejected_non_front_view_records_marker(db_path, monkeypatch)
 
     result = asyncio.run(
         reference_harvester.ingest_url(
-            "https://example.com/booth-top.png",
+            "https://example.com/house.png",
             auto_approve=True,
             auto_classify=False,
             on_candidate=_callback,
         )
     )
-    assert result["kind"] == "rejected_non_front_view"
-    assert NON_FRONT_VIEW_LOG_PREFIX in result["error"]
-    assert seen and seen[0]["kind"] == "rejected_non_front_view"
+    assert result["kind"] == "rejected_non_booth"
+    assert NON_BOOTH_LOG_PREFIX in result["error"]
+    assert seen and seen[0]["kind"] == "rejected_non_booth"
     assert _reference_count(db_path) == before
 
 
@@ -374,23 +363,19 @@ def test_harvest_keywords_scans_past_rejections_via_callback(db_path, monkeypatc
 
     async def _first_reject_then_accept(image_bytes: bytes | None) -> dict:
         calls["n"] += 1
-        if calls["n"] <= 2:
+        if calls["n"] <= 1:
             return {
-                "camera_angle": "side_view",
-                "is_front_view": False,
-                "viewpoint_confidence": 0.9,
-                "rejection_reason": "Ditolak: gambar bukan tampak depan (terdeteksi: samping)",
+                "is_exhibition_booth": False,
+                "booth_confidence": 0.1,
+                "rejection_reason": "Ditolak: gambar bukan booth pameran",
             }
         return {
-            "camera_angle": "front_straight",
-            "is_front_view": True,
             "is_exhibition_booth": True,
-            "viewpoint_confidence": 0.9,
             "booth_confidence": 0.9,
             "rejection_reason": None,
         }
 
-    monkeypatch.setattr(reference_classifier, "check_front_view", _first_reject_then_accept)
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _first_reject_then_accept)
 
     class _FakeResp:
         def __init__(self, content: bytes):
@@ -430,10 +415,13 @@ def test_harvest_keywords_scans_past_rejections_via_callback(db_path, monkeypatc
         )
     )
     try:
-        assert seen_queries and "front view" in seen_queries[0]
+        from app.services.booth_policy import has_booth_context
+
+        assert seen_queries and "front view" not in seen_queries[0]
+        assert has_booth_context(seen_queries[0])
         assert len(created) == 1
         kinds = [event.get("kind") for event in events]
-        assert kinds.count("rejected_non_front_view") == 2
+        assert kinds.count("rejected_non_booth") == 1
         assert kinds.count("created") == 1
     finally:
         engine = create_engine(f"sqlite:///{db_path}", future=True)

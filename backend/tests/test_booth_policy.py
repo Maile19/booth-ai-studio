@@ -25,7 +25,7 @@ from app.services.booth_policy import (
 from app.services.reference_classifier import (
     NON_BOOTH_LOG_PREFIX,
     NonBoothError,
-    check_front_view,
+    check_booth_only,
 )
 
 
@@ -56,13 +56,10 @@ def _mock_gateway(monkeypatch, raw: str | None):
     )
 
 
-def _allow_front_view():
+def _allow_booth():
     async def _gate(image_bytes: bytes | None) -> dict:
         return {
-            "camera_angle": "front_straight",
-            "is_front_view": True,
             "is_exhibition_booth": True,
-            "viewpoint_confidence": 0.95,
             "booth_confidence": 0.95,
             "rejection_reason": None,
         }
@@ -70,13 +67,10 @@ def _allow_front_view():
     return _gate
 
 
-def _reject_booth(camera_angle: str = "front_straight"):
+def _reject_booth():
     async def _gate(image_bytes: bytes | None) -> dict:
         return {
-            "camera_angle": camera_angle,
-            "is_front_view": camera_angle == "front_straight",
             "is_exhibition_booth": False,
-            "viewpoint_confidence": 0.9,
             "booth_confidence": 0.1,
             "rejection_reason": "Ditolak: gambar bukan booth pameran",
         }
@@ -140,7 +134,9 @@ def test_precision_queries_nine_slugs_with_anchors():
     for slug, query in PRECISION_STYLE_QUERIES.items():
         lowered = query.lower()
         assert "exhibition booth" in lowered or "trade show" in lowered, slug
-        assert "front elevation view" in lowered, slug
+        # Tanpa bias sudut: semua sudut kamera diterima katalog.
+        assert "front elevation view" not in lowered, slug
+        assert "front view straight on elevation" not in lowered, slug
 
 
 def test_normalize_booth_keyword_appends_when_missing():
@@ -155,14 +151,14 @@ def test_enrich_search_query_idempotent_and_anchored():
     # Query presisi (sudah lengkap) tidak digandakan.
     precision = PRECISION_STYLE_QUERIES["eco_wood"]
     assert reference_harvester.enrich_search_query(precision) == precision
-    # Keyword telanjang mendapat booth + front, masing-masing sekali.
+    # Keyword telanjang mendapat konteks booth sekali, tanpa bias sudut.
     enriched = reference_harvester.enrich_search_query("industrial raw")
     assert enriched.count("exhibition booth") == 1
-    assert enriched.count("front view straight on elevation") == 1
+    assert "front view" not in enriched
     assert reference_harvester.enrich_search_query(enriched) == enriched
-    # "front elevation view" sudah di query -> suffix front tidak digandakan.
-    front_only = "modern geometric corporate trade show booth stand exhibition hall front elevation view"
-    assert reference_harvester.enrich_search_query(front_only) == front_only
+    # Keyword yang sudah memuat istilah sudut tidak diubah maknanya.
+    angled = "modern geometric corporate trade show booth stand exhibition hall side view"
+    assert reference_harvester.enrich_search_query(angled) == angled
 
 
 def test_negative_fragment_dedup_idempotent():
@@ -175,56 +171,30 @@ def test_negative_fragment_dedup_idempotent():
 
 
 # --------------------------------------------------------------------------- #
-# Dual gatekeeper                                                             #
+# Gate booth pameran                                                          #
 # --------------------------------------------------------------------------- #
 
 
-def test_dual_gate_accepts_front_and_booth(monkeypatch):
+def test_booth_gate_accepts_booth_any_angle(monkeypatch):
     import json
 
     _mock_gateway(
         monkeypatch,
         json.dumps(
             {
-                "camera_angle": "front_straight",
-                "is_front_view": True,
                 "is_exhibition_booth": True,
-                "viewpoint_confidence": 0.9,
                 "booth_confidence": 0.93,
                 "rejection_reason": None,
             }
         ),
     )
-    result = asyncio.run(check_front_view(_png_bytes()))
-    assert result["is_front_view"] is True
+    result = asyncio.run(check_booth_only(_png_bytes()))
     assert result["is_exhibition_booth"] is True
     assert result["rejection_reason"] is None
 
 
-def test_dual_gate_rejects_front_view_house(monkeypatch):
-    """Foto rumah tampak depan: sudut lolos tetapi non-booth ditolak."""
-    import json
-
-    _mock_gateway(
-        monkeypatch,
-        json.dumps(
-            {
-                "camera_angle": "front_straight",
-                "is_front_view": True,
-                "is_exhibition_booth": False,
-                "viewpoint_confidence": 0.91,
-                "booth_confidence": 0.08,
-                "rejection_reason": "foto rumah tinggal",
-            }
-        ),
-    )
-    result = asyncio.run(check_front_view(_png_bytes()))
-    assert result["is_front_view"] is True
-    assert result["is_exhibition_booth"] is False
-    assert "bukan booth pameran" in result["rejection_reason"]
-
-
-def test_dual_gate_rejects_angle_before_booth(monkeypatch):
+def test_booth_gate_ignores_legacy_angle_fields(monkeypatch):
+    """Field sudut model lama diabaikan: booth miring tetap lolos."""
     import json
 
     _mock_gateway(
@@ -240,13 +210,32 @@ def test_dual_gate_rejects_angle_before_booth(monkeypatch):
             }
         ),
     )
-    result = asyncio.run(check_front_view(_png_bytes()))
-    assert result["is_front_view"] is False
-    assert "bukan tampak depan" in result["rejection_reason"]
+    result = asyncio.run(check_booth_only(_png_bytes()))
+    assert result["is_exhibition_booth"] is True
+    assert result["rejection_reason"] is None
+
+
+def test_booth_gate_rejects_house(monkeypatch):
+    """Foto rumah: non-booth ditolak apa pun sudutnya."""
+    import json
+
+    _mock_gateway(
+        monkeypatch,
+        json.dumps(
+            {
+                "is_exhibition_booth": False,
+                "booth_confidence": 0.08,
+                "rejection_reason": "foto rumah tinggal",
+            }
+        ),
+    )
+    result = asyncio.run(check_booth_only(_png_bytes()))
+    assert result["is_exhibition_booth"] is False
+    assert "bukan booth pameran" in result["rejection_reason"]
 
 
 def test_store_reference_raises_non_booth_without_insert(db_path, monkeypatch):
-    monkeypatch.setattr(reference_classifier, "check_front_view", _reject_booth())
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _reject_booth())
     before = _reference_count(db_path)
     with pytest.raises(NonBoothError):
         asyncio.run(
@@ -273,7 +262,7 @@ def test_prefilter_rejects_house_metadata_without_download(db_path, monkeypatch)
         ]
 
     monkeypatch.setattr(reference_harvester, "_search_images", _fake_search)
-    monkeypatch.setattr(reference_classifier, "check_front_view", _allow_front_view())
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _allow_booth())
 
     class _FakeResp:
         def __init__(self, content: bytes):
@@ -329,7 +318,7 @@ def test_prefilter_rejects_house_metadata_without_download(db_path, monkeypatch)
 
 
 def test_upload_rejects_non_booth_image_422(client, admin_headers, monkeypatch):
-    monkeypatch.setattr(reference_classifier, "check_front_view", _reject_booth())
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _reject_booth())
     response = client.post(
         "/api/admin/references/upload",
         data={"auto_approve": "true"},

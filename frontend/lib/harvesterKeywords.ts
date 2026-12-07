@@ -118,11 +118,13 @@ export const HARVEST_KEYWORD_CATEGORIES: readonly HarvestKeywordCategory[] = [
     label: "Sudut & Framing",
     keywords: [
       "front view",
-      "straight on elevation",
+      "side view",
+      "three-quarter view",
+      "angled corner view",
+      "corner perspective",
+      "eye-level angle",
+      "full booth perspective",
       "symmetrical facade",
-      "full booth front",
-      "eye-level front shot",
-      "architectural elevation",
     ],
   },
 ] as const;

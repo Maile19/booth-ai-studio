@@ -32,6 +32,8 @@ export const PLACEMENT_ZONE_LABELS: Record<PlacementZone, string> = {
   flexible: "Fleksibel",
 };
 
+export type MetaAiStatus = "generated" | "skipped_no_key" | "failed";
+
 export type Project = {
   id: string;
   title: string;
@@ -40,6 +42,8 @@ export type Project = {
   booth_height_cm: number;
   booth_type: BoothType;
   reference_id: string | null;
+  /** URL storage PERSISTEN base kanvas hasil generate Meta AI; null = pakai referensi mentah. */
+  base_canvas_url: string | null;
   reference_image_url: string | null;
   lighting_preset: string;
   light_intensity: number;
@@ -54,7 +58,29 @@ export type ProjectDetail = Project & {
   asset_count: number;
   placement_count: number;
   reference_image_url: string | null;
+  /** Status generate base kanvas Meta AI (null = endpoint tanpa generate). */
+  meta_ai_status: MetaAiStatus | null;
+  /** Peringatan ringkas untuk toast frontend (null bila OK). */
+  meta_ai_warning: string | null;
 };
+
+/** Terapkan referensi + generate base kanvas kosong (tanpa timeout klien; backend ≤150 dtk). */
+export async function applyReference(
+  projectId: string,
+  referenceId: string,
+): Promise<ProjectDetail> {
+  return apiPostJson<ProjectDetail>(`/projects/${projectId}/apply-reference`, {
+    reference_id: referenceId,
+  });
+}
+
+/** Kanvas 2D aktif: base generate diutamakan, lalu referensi mentah. */
+export function resolveBaseCanvasUrl(project: {
+  base_canvas_url: string | null;
+  reference_image_url: string | null;
+}): string | null {
+  return project.base_canvas_url ?? project.reference_image_url ?? null;
+}
 
 export type Asset = {
   id: string;

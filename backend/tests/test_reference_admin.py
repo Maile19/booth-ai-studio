@@ -313,18 +313,15 @@ def test_harvest_all_styles_uses_active_styles_and_max_per_style(
 def test_ingest_urls_stores_rows_with_auto_approve_false(
     client, admin_headers, monkeypatch
 ):
-    async def _allow_front_view(image_bytes: bytes | None) -> dict:
+    async def _allow_booth(image_bytes: bytes | None) -> dict:
         return {
-            "camera_angle": "front_straight",
-            "is_front_view": True,
             "is_exhibition_booth": True,
-            "viewpoint_confidence": 0.95,
             "booth_confidence": 0.95,
             "rejection_reason": None,
         }
 
     monkeypatch.setattr(
-        "app.services.reference_classifier.check_front_view", _allow_front_view
+        "app.services.reference_classifier.check_booth_only", _allow_booth
     )
 
     async def fake_ingest(
@@ -361,18 +358,15 @@ def test_ingest_urls_stores_rows_with_auto_approve_false(
 def test_upload_honors_auto_approve_and_quality_threshold(
     client, admin_headers, monkeypatch
 ):
-    async def _allow_front_view(image_bytes: bytes | None) -> dict:
+    async def _allow_booth(image_bytes: bytes | None) -> dict:
         return {
-            "camera_angle": "front_straight",
-            "is_front_view": True,
             "is_exhibition_booth": True,
-            "viewpoint_confidence": 0.95,
             "booth_confidence": 0.95,
             "rejection_reason": None,
         }
 
     monkeypatch.setattr(
-        "app.services.reference_classifier.check_front_view", _allow_front_view
+        "app.services.reference_classifier.check_booth_only", _allow_booth
     )
 
     quality = {"value": 9.0}

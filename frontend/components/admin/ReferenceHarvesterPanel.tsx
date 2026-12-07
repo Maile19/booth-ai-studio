@@ -89,7 +89,6 @@ type HarvestJob = {
   approved_count: number;
   pending_count: number;
   rejected_count?: number;
-  rejected_non_front_view?: number;
   rejected_non_booth?: number;
   duplicate_count?: number;
   failed_count?: number;
@@ -100,7 +99,7 @@ type HarvestJob = {
 
 type UploadResultItem = {
   filename: string;
-  status: "created" | "duplicate" | "rejected_non_front_view" | "rejected_non_booth" | "failed";
+  status: "created" | "duplicate" | "rejected_non_booth" | "failed";
   reason?: string;
   id?: string;
 };
@@ -322,14 +321,14 @@ function resolveCategory(
   return { slug, name_id: slug, dimension: "unassigned" };
 }
 
-/** Badge kebijakan wajib tampak depan; dipasang di semua jalur ingesti. */
-function FrontViewBadge() {
+/** Badge kebijakan khusus booth pameran; dipasang di semua jalur ingesti. */
+function BoothOnlyBadge() {
   return (
     <span
       className="notranslate inline-flex items-center gap-1 rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2 py-0.5 text-[9px] font-bold text-emerald-100"
       translate="no"
     >
-      <span>Wajib Tampak Depan</span>
+      <span>Exhibition Booth Only</span>
     </span>
   );
 }
@@ -1107,9 +1106,9 @@ function HarvestControlDeck({
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
               Menarik referensi dari seluruh style taxonomy sekaligus dan mengusulkan kategori otomatis.
             </p>
-            <span className="mt-1 inline-block"><FrontViewBadge /></span>
+            <span className="mt-1 inline-block"><BoothOnlyBadge /></span>
             <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
-              <span>Hanya tampak depan lurus yang diterima; kandidat miring ditolak otomatis.</span>
+              <span>Semua sudut kamera diterima; hanya non-booth pameran yang ditolak otomatis.</span>
             </p>
           </div>
         </div>
@@ -1157,7 +1156,7 @@ function HarvestControlDeck({
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
               Pisahkan koma atau baris baru. Tiap kata kunci diharpkan per style.
             </p>
-            <span className="mt-1 inline-block"><FrontViewBadge /></span>
+            <span className="mt-1 inline-block"><BoothOnlyBadge /></span>
           </div>
         </div>
 
@@ -1336,9 +1335,9 @@ function HarvestControlDeck({
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
               Tempel banyak URL gambar, satu per baris. Duplikat akan ditolak otomatis.
             </p>
-            <span className="mt-1 inline-block"><FrontViewBadge /></span>
+            <span className="mt-1 inline-block"><BoothOnlyBadge /></span>
             <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
-              <span>URL bukan tampak depan lurus ditolak; alasan terlihat di Job Monitor.</span>
+              <span>URL non-booth pameran ditolak; alasan terlihat di Job Monitor.</span>
             </p>
           </div>
         </div>
@@ -1386,9 +1385,9 @@ function HarvestControlDeck({
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
               Pilih beberapa gambar sekaligus. Proses per file dengan indikator progress.
             </p>
-            <span className="mt-1 inline-block"><FrontViewBadge /></span>
+            <span className="mt-1 inline-block"><BoothOnlyBadge /></span>
             <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
-              <span>File tampak depan lurus diterima; file miring ditolak dengan alasan.</span>
+              <span>File booth pameran (sudut apa pun) diterima; non-booth ditolak dengan alasan.</span>
             </p>
           </div>
         </div>
@@ -1485,11 +1484,9 @@ function HarvestControlDeck({
                       ? "Diterima"
                       : item.status === "duplicate"
                         ? "Duplikat"
-                        : item.status === "rejected_non_front_view"
-                          ? "Ditolak (bukan tampak depan)"
-                          : item.status === "rejected_non_booth"
-                            ? "Ditolak (bukan booth pameran)"
-                            : "Gagal"}
+                        : item.status === "rejected_non_booth"
+                          ? "Ditolak (bukan booth pameran)"
+                          : "Gagal"}
                   </span>
                 </span>
                 {item.reason && (
@@ -1648,7 +1645,6 @@ function JobCard({ job }: { job: HarvestJob }) {
     ["approved", "appr", job.approved_count ?? 0],
     ["pending", "pend", job.pending_count ?? 0],
     ["rejected", "rej", job.rejected_count ?? 0],
-    ["non-front-view", "non-front", job.rejected_non_front_view ?? 0],
     ["non-booth", "non-booth", job.rejected_non_booth ?? 0],
     ["duplicate", "dup", job.duplicate_count ?? 0],
     ["failed", "fail", job.failed_count ?? 0],

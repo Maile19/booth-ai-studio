@@ -43,12 +43,6 @@ logger = logging.getLogger("booth.reference_harvester")
 # Kategori netral bila taxonomy style masih kosong (mis. DB test minimal).
 _FALLBACK_CATEGORY = "minimalist_scandi"
 
-# Bias pencarian tampak depan untuk harvester (DDGS). Ditambahkan otomatis
-# kecuali kata kunci sudah memuat istilah sudut kamera.
-FRONT_VIEW_QUERY_SUFFIX = "front view straight on elevation"
-
-_FRONT_VIEW_TERMS = ("front", "frontal", "straight on", "straight-on", "elevation", "tampak depan")
-
 CandidateResult = dict[str, Any]
 CandidateCallback = Callable[[CandidateResult], Awaitable[None]]
 
@@ -96,20 +90,14 @@ async def _resolve_harvest_category(db, style_hint: str | None) -> str:
 
 
 def enrich_search_query(keyword: str) -> str:
-    """Tambah konteks booth + bias tampak depan ke query pencarian (idempoten).
+    """Tambah konteks booth ke query pencarian (idempoten, tanpa bias sudut).
 
-    Dua suffix ditambahkan hanya bila istilah masing-masing belum ada, jadi
-    query presisi atau keyword admin yang sudah lengkap tidak digandakan.
-    Berlaku untuk harvest-all-styles maupun keyword harvester karena keduanya
-    lewat `harvest_by_keyword`.
+    Sudut kamera apa pun diterima katalog; hanya konteks booth yang
+    dinormalisasi via `normalize_booth_keyword`. Berlaku untuk
+    harvest-all-styles maupun keyword harvester karena keduanya lewat
+    `harvest_by_keyword`.
     """
-    text = normalize_booth_keyword(keyword)
-    if not text:
-        return text
-    lowered = text.lower()
-    if any(term in lowered for term in _FRONT_VIEW_TERMS):
-        return text
-    return f"{text} {FRONT_VIEW_QUERY_SUFFIX}"
+    return normalize_booth_keyword(keyword)
 
 
 def _search_images(keyword: str, count: int) -> list[dict[str, Any]]:
@@ -135,7 +123,7 @@ def _safe_filename(source_url: str) -> str:
 async def _cleanup_rejected_media(meta: dict[str, Any]) -> None:
     """Hapus WebP full/thumb yang baru disimpan bila tidak dipakai baris lain.
 
-    Dipanggil saat gate tampak depan menolak: file sudah ditulis oleh
+    Dipanggil saat gate booth menolak: file sudah ditulis oleh
     `process_reference_image` tetapi baris tidak pernah di-insert, jadi file
     harus dibersihkan agar tidak menjadi orphan. Hash berbasis sha256 bisa
     berimpak dengan baris lain, sehingga pemakaian bersama dicek dulu.
@@ -181,26 +169,23 @@ async def _store_reference(
     apply_quality_threshold: bool = False,
     on_candidate: CandidateCallback | None = None,
 ) -> CandidateResult:
-    """Validasi/optimasi gambar, gate ganda (sudut + booth), duplikat, insert, klasifikasi.
+    """Validasi/optimasi gambar, gate booth, duplikat, insert, klasifikasi.
 
     Mengembalikan dict:
       {"kind": "created"|"duplicate", "id": ..., "status": ...}
-    Melempar `NonFrontViewError`/`NonBoothError` bila gate menolak (baris
-    tidak pernah di-insert, file dibersihkan) atau exception validasi gambar.
+    Melempar `NonBoothError` bila gate menolak (baris tidak pernah
+    di-insert, file dibersihkan) atau exception validasi gambar.
+    Sudut kamera apa pun diterima; hanya non-booth yang ditolak.
     """
     meta = process_reference_image(data, filename)
 
-    # Gate ganda: sudut tampak depan + benar-benar booth pameran.
+    # Gate booth pameran (satu-satunya gate; sudut kamera bebas).
     from app.services.reference_classifier import (
         NonBoothError,
-        NonFrontViewError,
-        check_front_view,
+        check_booth_only,
     )
 
-    viewpoint = await check_front_view(data)
-    if not viewpoint.get("is_front_view"):
-        await _cleanup_rejected_media(meta)
-        raise NonFrontViewError(viewpoint)
+    viewpoint = await check_booth_only(data)
     if not viewpoint.get("is_exhibition_booth"):
         await _cleanup_rejected_media(meta)
         raise NonBoothError(viewpoint)
@@ -303,20 +288,18 @@ async def harvest_by_keyword(
     mengisi taxonomy/lights/quality setelah insert.
 
     `on_candidate` dipanggil tepat sekali per hasil (created/duplicate/failed/
-    rejected_non_front_view) agar pemanggil (job runner) bisa menaikkan counter
+    rejected_non_booth) agar pemanggil (job runner) bisa menaikkan counter
     secara inline. Berkas yang ditolak gate tidak di-insert dan file
     pemrosesannya dibersihkan.
     """
     from app.services.reference_classifier import (
         NON_BOOTH_LOG_PREFIX,
-        NON_FRONT_VIEW_LOG_PREFIX,
         NonBoothError,
-        NonFrontViewError,
     )
 
-    # Overscan: gate ganda menolak sebagian kandidat, jadi ambil
-    # cadangan agar target `count` tetap tercapai bila kandidat valid ada.
-    fetch_count = max(count, min(count * 3, 150))
+    # Overscan: gate booth menolak sebagian kandidat, jadi ambil cadangan
+    # agar target `count` tetap tercapai bila kandidat valid ada.
+    fetch_count = max(count, min(count * 2, 100))
     results: list[str] = []
     try:
         rows = _search_images(enrich_search_query(keyword), fetch_count)
@@ -372,15 +355,6 @@ async def harvest_by_keyword(
             if result["kind"] == "created":
                 created += 1
                 results.append(str(result["id"]))
-        except NonFrontViewError as exc:
-            logger.info("harvest ditolak gate tampak depan untuk %s: %s", img_url, exc)
-            if on_candidate is not None:
-                await on_candidate(
-                    {
-                        "kind": "rejected_non_front_view",
-                        "error": f"{NON_FRONT_VIEW_LOG_PREFIX} {exc}"[:500],
-                    }
-                )
         except NonBoothError as exc:
             logger.info("harvest ditolak gate booth untuk %s: %s", img_url, exc)
             if on_candidate is not None:
@@ -405,12 +379,10 @@ async def ingest_url(
     auto_classify: bool = True,
     on_candidate: CandidateCallback | None = None,
 ) -> CandidateResult:
-    """Unduh satu URL, gate ganda (sudut + booth), proses, klasifikasi, simpan."""
+    """Unduh satu URL, gate booth, proses, klasifikasi, simpan."""
     from app.services.reference_classifier import (
         NON_BOOTH_LOG_PREFIX,
-        NON_FRONT_VIEW_LOG_PREFIX,
         NonBoothError,
-        NonFrontViewError,
     )
 
     try:
@@ -431,18 +403,6 @@ async def ingest_url(
             auto_classify=auto_classify,
             on_candidate=on_candidate,
         )
-    except NonFrontViewError as exc:
-        logger.info("ingest URL ditolak gate tampak depan %s: %s", url, exc)
-        result: CandidateResult = {
-            "kind": "rejected_non_front_view",
-            "error": f"{NON_FRONT_VIEW_LOG_PREFIX} {exc}"[:500],
-        }
-        if on_candidate is not None:
-            try:
-                await on_candidate(result)
-            except Exception:  # noqa: BLE001
-                logger.exception("gagal callback kandidat URL %s", url)
-        return result
     except NonBoothError as exc:
         logger.info("ingest URL ditolak gate booth %s: %s", url, exc)
         result: CandidateResult = {

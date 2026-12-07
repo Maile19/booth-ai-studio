@@ -30,7 +30,6 @@ VENUE_CONTEXT_ANCHORS: tuple[str, ...] = (
     "exhibition hall",
     "trade fair",
     "indoor expo",
-    "front elevation view",
 )
 
 # Istilah konteks booth untuk normalisasi: bila salah satunya sudah ada,
@@ -54,15 +53,15 @@ BOOTH_QUERY_SUFFIX = "exhibition booth trade show stand"
 # --------------------------------------------------------------------------- #
 
 PRECISION_STYLE_QUERIES: dict[str, str] = {
-    "eco_wood": "wooden eco friendly exhibition booth design inside trade show hall front elevation view",
-    "modern_geometric": "modern geometric corporate trade show booth stand exhibition hall front elevation view",
-    "tech_futuristic": "futuristic LED technology exhibition booth trade show stand convention center front elevation view",
-    "minimalist_scandi": "minimalist scandinavian exhibition booth display stand trade fair hall front elevation view",
-    "luxury_boutique": "luxury VIP boutique exhibition booth stand trade show convention hall front elevation view",
-    "industrial_raw": "industrial steel frame exhibition booth trade show stand indoor expo front elevation view",
-    "playful_pop": "colorful pop art creative exhibition booth stand trade fair hall front elevation view",
-    "cultural_ethnic": "traditional cultural pavilion exhibition booth trade show hall front elevation view",
-    "modular_r8": "modular octanorm R8 system exhibition booth inline trade show stand front elevation view",
+    "eco_wood": "wooden eco friendly exhibition booth design inside trade show hall",
+    "modern_geometric": "modern geometric corporate trade show booth stand exhibition hall",
+    "tech_futuristic": "futuristic LED technology exhibition booth trade show stand convention center",
+    "minimalist_scandi": "minimalist scandinavian exhibition booth display stand trade fair hall",
+    "luxury_boutique": "luxury VIP boutique exhibition booth stand trade show convention hall",
+    "industrial_raw": "industrial steel frame exhibition booth trade show stand indoor expo",
+    "playful_pop": "colorful pop art creative exhibition booth stand trade fair hall",
+    "cultural_ethnic": "traditional cultural pavilion exhibition booth trade show hall",
+    "modular_r8": "modular octanorm R8 system exhibition booth inline trade show stand",
 }
 
 

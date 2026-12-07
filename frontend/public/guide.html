@@ -208,7 +208,7 @@ hero h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;line-height:1.12;ma
       <div class="card">
         <h3>Alur end-to-end (6 tahap)</h3>
         <div class="flow">
-          <div class="fstep"><span class="n">1</span><div><b>Pilih referensi gaya</b><span>Contoh booth tampilan depan; AI meniru konsepnya (tanpa logo lain).</span></div></div>
+          <div class="fstep"><span class="n">1</span><div><b>Pilih referensi gaya</b><span>Contoh booth dari sudut mana pun; AI membuat base booth kosong menghadap depan dari konsepnya (tanpa logo lain).</span></div></div>
           <div class="fstep"><span class="n">2</span><div><b>Unggah &amp; beri kategori barang</b><span>Foto per barang, kategori + zona penempatan, ukuran nyata; latar dipotong otomatis.</span></div></div>
           <div class="fstep"><span class="n">3</span><div><b>Susun di kanvas 2D</b><span>Geser, putar, ubah ukuran, kunci posisi, dan atur urutan tumpukan barang.</span></div></div>
           <div class="fstep"><span class="n">4</span><div><b>Atur cahaya</b><span>Pilih suasana dan sesuaikan tiga penggeser terang/hangat/penuh.</span></div></div>
@@ -224,7 +224,7 @@ hero h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;line-height:1.12;ma
           <li>Akun Booth AI Studio (kredensial dari administrator).</li>
           <li><b>Denah booth:</b> panjang (P), lebar (L), tinggi (T) dalam sentimeter.</li>
           <li>Daftar barang/furnitur beserta ukuran fisiknya.</li>
-          <li>1–3 foto contoh booth dengan gaya dan cahaya yang Anda inginkan — fokus pada <b>tampilan depan booth pameran</b>.</li>
+          <li>1–3 foto contoh booth pameran dengan gaya dan cahaya yang Anda inginkan — dari <b>sudut mana pun (depan, samping, tiga-perempat)</b>.</li>
           <li>Target hasil: foto pameran, presentasi klien, atau cetakan.</li>
         </ul>
       </div>
@@ -315,7 +315,7 @@ hero h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;line-height:1.12;ma
          ============================================================ -->
     <section class="section" id="langkah-02" aria-labelledby="s2-title">
       <div class="step-head"><span class="kicker">LANGKAH 02</span><h2 id="s2-title">Pilih contoh gaya booth</h2></div>
-      <p class="step-sub">Contoh booth membantu AI meniru konsep desainnya. Galeri referensi fokus pada <b>tampilan depan booth pameran</b> — desain yang lurus menghadap ke pengunjung — agar hasil render Anda presisi dan tidak melayang ke sudut aneh.</p>
+      <p class="step-sub">Contoh booth membantu AI meniru konsep desainnya. Galeri referensi menerima <b>booth pameran dari sudut mana pun (depan, samping, tiga-perempat)</b> — saat Anda menekan <b>Terapkan Referensi</b>, sistem otomatis membuat base booth kosong menghadap depan dari foto itu (sesuai ukuran & tipe bukaan proyek, tanpa meja/kursi/logo/orang), lalu Anda meletakkan barang di atasnya.</p>
 
       <div class="card">
         <h3>Alur mencari contoh</h3>
@@ -324,7 +324,7 @@ hero h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;line-height:1.12;ma
           <li>Galeri berisi <b>baris pilihan gaya (pills)</b> di bagian atas, lalu <b>empat kotak filter</b> — Layout, Struktur, Industri, Ukuran — dan kolom pencarian. Semuanya tampil sejak awal; tidak ada filter yang tersembunyi.</li>
           <li>Angka kecil di samping tiap pilihan gaya menunjukkan jumlah foto yang cocok — angkanya berubah seiring koleksi bertambah. Pilih satu gaya untuk menyaring, atau biarkan <b>Semua</b>.</li>
           <li>Di kolom pencarian, ketik kata kunci (misalnya <span class="code">kayu</span>, <span class="code">glass</span>, <span class="code">warm</span>) untuk mencari di caption, tag, dan penjelasan foto.</li>
-          <li>Klik kartu yang cocok, lalu <b>Terapkan Referensi</b>. Kartu menampilkan "Menerapkan…" sesaat; jendela galeri tertutup dan bar referensi di bawah kanvas terbarui.</li>
+          <li>Klik kartu yang cocok, lalu <b>Terapkan Referensi</b>. Kartu menampilkan "Menghasilkan base kosong…" sesaat selagi AI membuat booth kosong menghadap depan; jendela galeri tertutup dan kanvas langsung memakai base baru itu. Jika generate gagal, kanvas lama Anda tetap utuh dan muncul peringatan kuning.</li>
         </ol>
         <p class="tiny">Filter tidak wajib digabung semua. Jika muncul pesan <b>"Tidak ada referensi dengan filter ini"</b>, longgarkan satu filter dulu, atau reset semua filter sekaligus. Jangan memilih foto yang berisi logo atau tulisan merek besar — AI hanya meniru gaya, bahan, dan suasana booth, tanpa menyalin logo, alamat web, atau tulisan dari foto contoh.</p>
       </div>
