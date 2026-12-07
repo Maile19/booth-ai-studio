@@ -95,19 +95,72 @@ export default function AdminPage() {
   );
 }
 
+type RefsPage = {
+  items?: ReferenceItem[];
+  total?: number;
+  page?: number;
+  page_size?: number;
+  total_pages?: number;
+};
+
+const TAB_PAGE_SIZE = 24;
+
 function ReferencesTab() {
   const [refs, setRefs] = useState<ReferenceItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [paging, setPaging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    apiGet<ReferenceItem[] | { items?: ReferenceItem[] }>("/admin/references")
+    let cancelled = false;
+    setPaging(true);
+    apiGet<ReferenceItem[] | RefsPage>(`/admin/references?page=1&limit=${TAB_PAGE_SIZE}`)
       .then((data) => {
-        setRefs(Array.isArray(data) ? data : (data?.items ?? []));
+        if (cancelled) return;
+        const items = Array.isArray(data) ? data : (data?.items ?? []);
+        setRefs(items);
+        setTotal(Array.isArray(data) ? items.length : (data?.total ?? items.length));
+        setTotalPages(
+          Array.isArray(data) ? 1 : (data?.total_pages ?? 1),
+        );
+        setPage(1);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "Gagal memuat referensi");
+      })
+      .finally(() => {
+        if (!cancelled) setPaging(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function gotoPage(target: number) {
+    if (paging || target < 1 || target > totalPages) return;
+    setPaging(true);
+    apiGet<ReferenceItem[] | RefsPage>(`/admin/references?page=${target}&limit=${TAB_PAGE_SIZE}`)
+      .then((data) => {
+        const items = Array.isArray(data) ? data : (data?.items ?? []);
+        // Ganti halaman (bukan akumulasi).
+        setRefs(items);
+        setTotal(Array.isArray(data) ? items.length : (data?.total ?? items.length));
+        setPage(target);
         setError(null);
       })
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : "Gagal memuat referensi");
+      })
+      .finally(() => {
+        setPaging(false);
       });
-  }, []);
+  }
+
+  const rangeStart = total === 0 ? 0 : (page - 1) * TAB_PAGE_SIZE + 1;
+  const rangeEnd = Math.min(page * TAB_PAGE_SIZE, total);
   return (
     <div>
       <h2 className="font-bold">References</h2>
@@ -124,6 +177,32 @@ function ReferencesTab() {
           {r.category_slug} - {r.status}
         </div>
       ))}
+      <p className="mt-2 font-mono text-[11px] text-slate-500">
+        Menampilkan {rangeStart}–{rangeEnd} dari {total} referensi
+      </p>
+      {totalPages > 1 && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={paging || page <= 1}
+            onClick={() => gotoPage(page - 1)}
+            className="rounded-full border border-slate-700 px-4 py-1.5 text-xs text-slate-200 hover:border-cyan-400/50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            « Prev
+          </button>
+          <span className="font-mono text-[11px] text-slate-400">
+            Hal {page} / {totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={paging || page >= totalPages}
+            onClick={() => void gotoPage(page + 1)}
+            className="rounded-full border border-slate-700 px-4 py-1.5 text-xs text-slate-200 hover:border-cyan-400/50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Next »
+          </button>
+        </div>
+      )}
     </div>
   );
 }

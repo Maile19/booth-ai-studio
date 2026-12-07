@@ -12,11 +12,11 @@ export default function ReferencesPage() {
     q: string;
     page: number;
     limit: number;
-  }>({ category_slug: "", style_tag: null, q: "", page: 1, limit: 60 });
+  }>({ category_slug: "", style_tag: null, q: "", page: 1, limit: 24 });
   const [data, setData] = useState<RefFeed | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [paging, setPaging] = useState(false);
 
   useEffect(() => {
     async function fetchData() {
@@ -41,9 +41,9 @@ export default function ReferencesPage() {
     void fetchData();
   }, [filters]);
 
-  async function loadMore() {
-    if (loadingMore || !data) return;
-    setLoadingMore(true);
+  async function gotoPage(target: number) {
+    if (paging) return;
+    setPaging(true);
     try {
       const next = await apiGet<RefFeed>(
         "/references?" +
@@ -51,18 +51,17 @@ export default function ReferencesPage() {
             category_slug: filters.category_slug,
             style_tag: filters.style_tag || "",
             q: filters.q || "",
-            page: String(page + 1),
+            page: String(target),
             limit: String(filters.limit),
           }),
       );
-      const seen = new Set(data.items.map((item) => item.id));
-      const fresh = (next.items ?? []).filter((item) => !seen.has(item.id));
-      setData({ ...next, items: [...data.items, ...fresh] });
-      setPage(page + 1);
+      // Ganti halaman (bukan akumulasi): DOM tak pernah menampung ratusan img.
+      setData(next);
+      setPage(target);
     } catch {
       setError("Gagal memuat referensi");
     } finally {
-      setLoadingMore(false);
+      setPaging(false);
     }
   }
 
@@ -70,6 +69,7 @@ export default function ReferencesPage() {
   if (!data) return <div className="p-4 text-slate-400">Loading references...</div>;
 
   const { items, total, categories } = data;
+  const totalPages = Math.max(1, Math.ceil(total / filters.limit));
 
   return (
     <div className="p-6">
@@ -87,6 +87,8 @@ export default function ReferencesPage() {
             <img
               src={item.thumbnail_url}
               alt={item.caption_text}
+              loading="lazy"
+              decoding="async"
               className="w-full h-24 object-cover rounded border border-slate-700"
             />
             <div className="mt-2 text-xs text-slate-300">
@@ -115,15 +117,26 @@ export default function ReferencesPage() {
 
       {total === 0 && <p className="mt-4 text-slate-500">Tidak ada referensi sesuai filter</p>}
 
-      {items.length < total && (
-        <div className="mt-4 flex justify-center">
+      {totalPages > 1 && (
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
-            disabled={loadingMore}
-            onClick={() => void loadMore()}
-            className="rounded-full border border-sky-700 px-5 py-1.5 text-xs text-sky-300 hover:bg-sky-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={paging || page <= 1}
+            onClick={() => void gotoPage(page - 1)}
+            className="rounded-full border border-slate-700 px-4 py-1.5 text-xs text-slate-200 hover:border-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {loadingMore ? "Memuat…" : `Muat Lebih Banyak (${items.length} dari ${total})`}
+            « Prev
+          </button>
+          <span className="font-mono text-[11px] text-slate-400">
+            Hal {page} / {totalPages} · {items.length} dari {total}
+          </span>
+          <button
+            type="button"
+            disabled={paging || page >= totalPages}
+            onClick={() => void gotoPage(page + 1)}
+            className="rounded-full border border-slate-700 px-4 py-1.5 text-xs text-slate-200 hover:border-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Next »
           </button>
         </div>
       )}

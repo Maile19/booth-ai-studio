@@ -679,6 +679,9 @@ function useReferenceConsole() {
   const [references, setReferences] = useState<AdminReference[]>([]);
   const [refsQuery, setRefsQuery] = useState<RefsQuery>(DEFAULT_REFS_QUERY);
   const [refsMeta, setRefsMeta] = useState<RefsMeta>(EMPTY_REFS_META);
+  // Cermin ref agar loadReferences stabil (deps []) — tanpanya setiap fetch
+  // membuat identitas baru dan mount effect me-loop tanpa henti.
+  const refsQueryRef = useRef<RefsQuery>(DEFAULT_REFS_QUERY);
   const [taxonomy, setTaxonomy] = useState<TaxonomyData>({});
   const [jobs, setJobs] = useState<HarvestJob[]>([]);
   const [dataSource, setDataSource] = useState<"admin" | "public" | "none">("admin");
@@ -706,7 +709,9 @@ function useReferenceConsole() {
   const loadReferences = useCallback(async (
     overrides: Partial<RefsQuery> = {},
   ): Promise<{ meta: RefsMeta; itemCount: number }> => {
-    const next: RefsQuery = { ...refsQuery, ...overrides };
+    const next: RefsQuery = { ...refsQueryRef.current, ...overrides };
+    refsQueryRef.current = next;
+    setRefsQuery(next);
     setLoadingRefs(true);
     try {
       const params = new URLSearchParams({
@@ -740,7 +745,6 @@ function useReferenceConsole() {
         const items = rows.map(normalizeReference).filter((ref) => Boolean(ref.id));
         setReferences(items);
         setRefsMeta(meta);
-        setRefsQuery(next);
         setDataSource("admin");
         setRefsError(null);
         return { meta, itemCount: items.length };
@@ -751,15 +755,15 @@ function useReferenceConsole() {
           requireLogin(err);
           throw err;
         }
-        // Fallback: katalog publik hanya berisi approved (satu halaman).
-        const feed = await apiGet<RefFeed>("/references?limit=100&page=1");
+        // Fallback: katalog publik hanya berisi approved (satu halaman pageSize).
+        const feed = await apiGet<RefFeed>(`/references?limit=${next.pageSize}&page=1`);
         const rows = Array.isArray(feed?.items) ? feed.items : [];
         const items = rows.map(normalizeReference).filter((ref) => Boolean(ref.id));
         const meta: RefsMeta = {
           ...EMPTY_REFS_META,
           total: feed?.total ?? items.length,
           page: 1,
-          page_size: 100,
+          page_size: next.pageSize,
           total_pages: 1,
           counts: {
             all: items.length,
@@ -768,9 +772,10 @@ function useReferenceConsole() {
             rejected: 0,
           },
         };
+        refsQueryRef.current = { ...next, page: 1 };
+        setRefsQuery({ ...next, page: 1 });
         setReferences(items);
         setRefsMeta(meta);
-        setRefsQuery({ ...next, page: 1 });
         setDataSource("public");
         setRefsError(null);
         return { meta, itemCount: items.length };
@@ -784,7 +789,8 @@ function useReferenceConsole() {
     } finally {
       setLoadingRefs(false);
     }
-  }, [refsQuery]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- stabil disengaja via refsQueryRef
+  }, []);
 
   const loadJobs = useCallback(async () => {
     setLoadingJobs(true);
@@ -1852,6 +1858,7 @@ function ModerationGrid({
 }: ModerationGridProps) {
   const [queryInput, setQueryInput] = useState(query.q);
   const counts = meta.counts;
+  const firstPageRender = useRef(true);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1860,6 +1867,16 @@ function ModerationGrid({
     }, 250);
     return () => window.clearTimeout(timer);
   }, [queryInput, query.q, onQueryChange]);
+
+  useEffect(() => {
+    if (firstPageRender.current) {
+      firstPageRender.current = false;
+      return;
+    }
+    document
+      .getElementById("moderation-grid")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [meta.page]);
 
   const resetFilters = () => {
     setQueryInput("");
@@ -1870,6 +1887,7 @@ function ModerationGrid({
   const rangeEnd = Math.min(meta.page * meta.page_size, meta.total);
 
   return (
+    <div id="moderation-grid" className="scroll-mt-24">
     <SectionCard
       index="03"
       title="Moderation Grid & Style DNA"
@@ -2084,6 +2102,7 @@ function ModerationGrid({
         </>
       )}
     </SectionCard>
+    </div>
   );
 }
 
@@ -2128,6 +2147,7 @@ function ReferenceCard({
           src={imageUrl}
           alt={item.caption_text || "Referensi"}
           loading="lazy"
+          decoding="async"
           className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
           onError={(event) => {
             const target = event.currentTarget;
@@ -2561,6 +2581,8 @@ function DeleteConfirmDialog({
         <img
           src={reference.thumbnail_url || reference.image_url}
           alt=""
+          loading="lazy"
+          decoding="async"
           className="h-16 w-20 shrink-0 rounded-xl border border-white/10 object-cover"
         />
         <div className="min-w-0">

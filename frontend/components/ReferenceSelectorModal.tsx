@@ -68,7 +68,7 @@ type Props = {
   onDeleted?: (referenceId: string) => void;
 };
 
-const PAGE_LIMIT = 60;
+const PAGE_LIMIT = 24;
 
 function SkeletonCard() {
   return (
@@ -94,7 +94,6 @@ export function ReferenceSelectorModal({
   const [items, setItems] = useState<ReferenceItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [taxonomy, setTaxonomy] = useState<TaxonomyData>({});
   const [taxonomyLoading, setTaxonomyLoading] = useState(true);
   const [taxonomyError, setTaxonomyError] = useState<string | null>(null);
@@ -137,12 +136,8 @@ export function ReferenceSelectorModal({
     return () => clearTimeout(timer);
   }, [qInput]);
 
-  const loadReferences = useCallback(async (targetPage: number, append: boolean) => {
-    if (append) {
-      setLoadingMore(true);
-    } else {
-      setLoading(true);
-    }
+  const loadReferences = useCallback(async (targetPage: number) => {
+    setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams({ limit: String(PAGE_LIMIT), page: String(targetPage) });
@@ -157,36 +152,24 @@ export function ReferenceSelectorModal({
       const res = await apiGet<{ items: ReferenceItem[]; total: number }>(
         `/references?${params.toString()}`,
       );
-      const fresh = Array.isArray(res.items) ? res.items : [];
-      if (append) {
-        // Deduplikasi id: panen konkuren tak boleh menggandakan React key.
-        setItems((prev) => {
-          const seen = new Set(prev.map((item) => item.id));
-          return [...prev, ...fresh.filter((item) => !seen.has(item.id))];
-        });
-      } else {
-        setItems(fresh);
-      }
-      setTotal(res.total ?? fresh.length);
+      // Ganti halaman (bukan akumulasi): DOM tak pernah menampung ratusan img.
+      setItems(Array.isArray(res.items) ? res.items : []);
+      setTotal(res.total ?? 0);
       setPage(targetPage);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat referensi");
-      if (!append) {
-        setItems([]);
-        setTotal(0);
-      }
+      setItems([]);
+      setTotal(0);
     } finally {
-      if (append) {
-        setLoadingMore(false);
-      } else {
-        setLoading(false);
-      }
+      setLoading(false);
     }
   }, [style, layout, structure, industry, size, lightingProfile, q]);
 
   useEffect(() => {
-    if (isOpen) void loadReferences(1, false);
+    if (isOpen) void loadReferences(1);
   }, [isOpen, loadReferences]);
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
 
   const onCloseRef = useRef(onClose);
   useEffect(() => {
@@ -443,7 +426,7 @@ export function ReferenceSelectorModal({
               <p className="text-sm text-red-200">{error}</p>
               <button
                 type="button"
-                onClick={() => void loadReferences(1, false)}
+                onClick={() => void loadReferences(1)}
                 className="rounded-full border border-red-300/30 px-4 py-1.5 text-[11px] font-semibold text-red-100 transition hover:bg-red-400/10"
               >
                 Coba lagi
@@ -508,6 +491,7 @@ export function ReferenceSelectorModal({
                         src={reference.thumbnail_url || reference.image_url}
                         alt={reference.caption_text || primarySlug}
                         loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-contain transition duration-500 group-hover:scale-105"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#05050A]/85 via-transparent to-transparent" />
@@ -517,6 +501,8 @@ export function ReferenceSelectorModal({
                             src={reference.thumbnail_url || reference.image_url}
                             alt=""
                             aria-hidden="true"
+                            loading="lazy"
+                            decoding="async"
                             className="h-8 w-8 shrink-0 rounded-lg border border-cyan-300/30 bg-slate-950 object-cover"
                           />
                           <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-cyan-300/30 border-t-cyan-100" />
@@ -561,15 +547,29 @@ export function ReferenceSelectorModal({
           )}
         </div>
 
-        {items.length < total && (
-          <div className="flex shrink-0 justify-center px-3 pb-1 md:px-5">
+        {totalPages > 1 && (
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-3 pb-1 md:px-5">
             <button
               type="button"
-              disabled={loading || loadingMore}
-              onClick={() => void loadReferences(page + 1, true)}
-              className="rounded-full border border-cyan-300/30 bg-cyan-400/10 px-5 py-1.5 text-[11px] font-semibold text-cyan-100 transition hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-40"
+              disabled={loading || page <= 1}
+              onClick={() => void loadReferences(page - 1)}
+              className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-300/40 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              {loadingMore ? "Memuat…" : "Muat Lebih Banyak"}
+              « Prev
+            </button>
+            <span className="notranslate font-mono text-[10px] text-slate-400" translate="no">
+              <span>Hal </span>
+              <span>{page}</span>
+              <span> / </span>
+              <span>{totalPages}</span>
+            </span>
+            <button
+              type="button"
+              disabled={loading || page >= totalPages}
+              onClick={() => void loadReferences(page + 1)}
+              className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-300/40 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Next »
             </button>
           </div>
         )}
