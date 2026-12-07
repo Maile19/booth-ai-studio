@@ -431,7 +431,8 @@ async def check_booth_only(image_bytes: bytes | None) -> dict[str, Any]:
     is_booth = data.get("is_exhibition_booth") is True
     if not is_booth:
         logger.info(
-            "gate booth menolak (is_exhibition_booth=false, %.2f, %.1fs): %s",
+            "gate booth menolak (model=%s, is_exhibition_booth=false, %.2f, %.1fs): %s",
+            model,
             booth_confidence,
             latency_s,
             str(data.get("rejection_reason") or "")[:200],
@@ -443,7 +444,8 @@ async def check_booth_only(image_bytes: bytes | None) -> dict[str, Any]:
             "rejection_reason": _booth_rejection_reason(booth_confidence),
         }
     logger.info(
-        "gate booth lolos (is_exhibition_booth=true, %.2f, %.1fs)",
+        "gate booth lolos (model=%s, is_exhibition_booth=true, %.2f, %.1fs)",
+        model,
         booth_confidence,
         latency_s,
     )

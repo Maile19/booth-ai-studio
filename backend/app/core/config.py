@@ -96,18 +96,18 @@ class Settings(BaseSettings):
     # Dua nama env didukung: GPU_RENDER_* (backend/.env, sumber utama) dan
     # AI_RENDER_* (root .env, lama) — GPU_ diutamakan bila keduanya terisi.
     # Gateway Vision untuk asset/reference classifier: default ke 9Router lokal
-    # (OpenAI-compatible, model "geminis") supaya klasifikasi otomatis jalan
+    # (OpenAI-compatible, model "open1") supaya klasifikasi otomatis jalan
     # out-of-the-box. Timpa dengan ASSET_CLASSIFY_API_URL / VISION_GATEWAY_URL.
     default_vision_gateway_url: str = "http://127.0.0.1:8080/v1/chat/completions"
-    default_vision_gateway_model: str = "geminis"
+    default_vision_gateway_model: str = "open1"
 
     asset_classify_api_url: str | None = None
     asset_classify_api_key: str | None = None
-    asset_classify_model: str = "geminis"
+    asset_classify_model: str = "open1"
     asset_classify_auto_fallback: bool = True
     vision_gateway_url: str = "http://127.0.0.1:8080/v1/chat/completions"
     vision_gateway_api_key: str | None = None
-    vision_gateway_model: str = "geminis"
+    vision_gateway_model: str = "open1"
     # Timeout per upaya Vision (detik, override via env VISION_TIMEOUT_SECONDS).
     # 20s memberi ruang untuk data-URI gambar + model 9Router yang dingin;
     # retry transien (1x) ditangani di vision_gateway agar total tetap bounded.

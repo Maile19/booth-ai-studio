@@ -6,7 +6,7 @@ Kenapa file terpisah:
     perlu diimplementasikan dua kali.
   * Bila `ASSET_CLASSIFY_API_URL` / `ASSET_CLASSIFY_API_KEY` belum diisi, modul
     ini otomatis memakai gateway yang sudah dikonfigurasi di lingkungan
-    (default: 9Router lokal di 127.0.0.1:8080, model "geminis"). Dengan begitu
+    (default: 9Router lokal di 127.0.0.1:8080, model "open1"). Dengan begitu
     Vision auto-classification jalan out-of-the-box di production tanpa
     mengatur ulang credensial.
 
@@ -31,7 +31,7 @@ logger = logging.getLogger("booth.vision_gateway")
 
 # Default gateway lokal yang sudah ada di VPS (coding/agent gateway, OpenAI-compatible).
 DEFAULT_GATEWAY_URL = "http://127.0.0.1:8080/v1/chat/completions"
-DEFAULT_GATEWAY_MODEL = "geminis"
+DEFAULT_GATEWAY_MODEL = "open1"
 
 
 def resolve_vision_config() -> tuple[str, str | None, str, float] | None:

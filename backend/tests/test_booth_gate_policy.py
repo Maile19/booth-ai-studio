@@ -626,6 +626,18 @@ def test_vision_timeout_default_is_20s():
     assert Settings.model_fields["vision_timeout_seconds"].default == 20.0
 
 
+def test_vision_model_defaults_resolve_to_open1():
+    """Semua default model Vision menunjuk combo 9Router open1."""
+    from app.core.config import Settings
+    from app.services.vision_gateway import DEFAULT_GATEWAY_MODEL
+
+    fields = Settings.model_fields
+    assert fields["asset_classify_model"].default == "open1"
+    assert fields["vision_gateway_model"].default == "open1"
+    assert fields["default_vision_gateway_model"].default == "open1"
+    assert DEFAULT_GATEWAY_MODEL == "open1"
+
+
 # --------------------------------------------------------------------------- #
 # Toleransi gangguan: upload pending, harvest/URL failed (bukan non-booth)     #
 # --------------------------------------------------------------------------- #

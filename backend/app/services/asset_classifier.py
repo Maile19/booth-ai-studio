@@ -168,7 +168,7 @@ async def _vision_classify(catalog: _CategoryCatalog, data_uri: str) -> dict[str
     Konfigurasi resolve otomatis:
       1. ASSET_CLASSIFY_API_URL / ASSET_CLASSIFY_API_KEY (eksplisit).
       2. VISION_GATEWAY_URL / VISION_GATEWAY_API_KEY.
-      3. Default 9Router lokal (127.0.0.1:8080, model "geminis").
+      3. Default 9Router lokal (127.0.0.1:8080, model "open1").
     Bila fallback dimatikan dan tidak ada URL eksplisit → None (keyword only).
     """
     config = resolve_vision_config()
