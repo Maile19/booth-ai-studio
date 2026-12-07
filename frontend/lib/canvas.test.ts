@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { containRect, renormalizeZ, reorderLayer, sortByZ } from "./canvas";
+import {
+  BOOTH_VISUAL_HEIGHT_RATIO,
+  alphaTrimBox,
+  clampToScaleBand,
+  containRect,
+  perspectiveFactorAtY,
+  renormalizeZ,
+  reorderLayer,
+  sortByZ,
+  trueNodeSize,
+  visualPxPerCm,
+} from "./canvas";
 
 type Item = {
   id: string;
@@ -175,5 +186,125 @@ describe("containRect", () => {
     ]) {
       expect(containRect(w, h, box)).toEqual(box);
     }
+  });
+});
+
+describe("physical scale calibration", () => {
+  const booth3x3x25 = {
+    booth_width_cm: 300,
+    booth_length_cm: 300,
+    booth_height_cm: 250,
+    booth_type: "inline",
+  };
+  const booth3x3x30 = { ...booth3x3x25, booth_height_cm: 300 };
+  const booth6x3x30 = {
+    booth_width_cm: 600,
+    booth_length_cm: 300,
+    booth_height_cm: 300,
+    booth_type: "peninsula",
+  };
+  // Foto 16:9 (860×483) hasil contain ke kotak booth.
+  const PHOTO_H = 483;
+
+  const SIGNAGE = { dim_length_cm: 55, dim_width_cm: 70, dim_height_cm: 160 };
+  const SOFA = { dim_length_cm: 120, dim_width_cm: 50, dim_height_cm: 50 };
+  const CHAIR = { dim_length_cm: 50, dim_width_cm: 45, dim_height_cm: 95 };
+
+  it("jangkar visual: 68% tinggi foto ↔ tinggi booth (cm)", () => {
+    expect(BOOTH_VISUAL_HEIGHT_RATIO).toBe(0.68);
+    // 483 × 0.68 / 250 ≈ 1.3138 px/cm pada 3×3×2.5 m.
+    expect(visualPxPerCm(PHOTO_H, booth3x3x25)).toBeCloseTo(1.3138, 3);
+    // 483 × 0.68 / 300 ≈ 1.0948 px/cm pada booth 3.0 m.
+    expect(visualPxPerCm(PHOTO_H, booth3x3x30)).toBeCloseTo(1.0948, 3);
+    // Jangkar tinggi: lebar booth tidak mengubah skala vertikal.
+    expect(visualPxPerCm(PHOTO_H, booth6x3x30)).toBeCloseTo(
+      visualPxPerCm(PHOTO_H, booth3x3x30),
+      9,
+    );
+  });
+
+  it("fallback kotak abstrak bila foto belum termuat", () => {
+    expect(visualPxPerCm(null, booth3x3x25)).toBeCloseTo(860 / 300, 9);
+    expect(visualPxPerCm(null, booth6x3x30)).toBeCloseTo(860 / 600, 9);
+    expect(visualPxPerCm(0, booth3x3x25)).toBeCloseTo(860 / 300, 9);
+  });
+
+  it("signage 160 cm → siluet terlihat ~210 px (64% interior) di 3×3×2.5 m", () => {
+    const scale = visualPxPerCm(PHOTO_H, booth3x3x25);
+    // Trim terukur signage: 66% lebar × 93% tinggi; PNG 447×447 (aspek 1.0).
+    const node = trueNodeSize(SIGNAGE, scale, { wRatio: 0.66, hRatio: 0.93 }, 1.0);
+    expect(node.height).toBeCloseTo(226.0, 0);
+    expect(node.width / node.height).toBeCloseTo(1.0, 6);
+    // Siluet terlihat (setelah padding) tepat setinggi spec.
+    expect(node.height * 0.93).toBeCloseTo(160 * scale, 0);
+    expect(node.height * 0.93).toBeCloseTo(210.2, 0);
+  });
+
+  it("sofa 50 cm dan kursi 95 cm terkalibrasi di 3×3×2.5 m", () => {
+    const scale = visualPxPerCm(PHOTO_H, booth3x3x25);
+    const sofa = trueNodeSize(SOFA, scale, { wRatio: 0.97, hRatio: 0.93 }, 1408 / 768);
+    expect(sofa.height * 0.93).toBeCloseTo(50 * scale, 0);
+    expect(sofa.height * 0.93).toBeCloseTo(65.7, 0);
+    expect(sofa.width / sofa.height).toBeCloseTo(1408 / 768, 4);
+    const chair = trueNodeSize(CHAIR, scale, { wRatio: 0.98, hRatio: 0.95 }, 1.0);
+    expect(chair.height * 0.95).toBeCloseTo(95 * scale, 0);
+    expect(chair.height * 0.95).toBeCloseTo(124.8, 0);
+  });
+
+  it("tanpa trim/aspek: fallback rasio spec dan clamp aman stage", () => {
+    const scale = visualPxPerCm(PHOTO_H, booth3x3x25);
+    const node = trueNodeSize(SIGNAGE, scale, null, null);
+    expect(node.width / node.height).toBeCloseTo(55 / 160, 6);
+    expect(node.width).toBeLessThanOrEqual(1024);
+    expect(node.height).toBeLessThanOrEqual(768);
+    const huge = trueNodeSize(
+      { dim_length_cm: 3000, dim_width_cm: 100, dim_height_cm: 3000 },
+      scale,
+      null,
+      1.0,
+    );
+    expect(huge.width).toBeLessThanOrEqual(1024);
+    expect(huge.height).toBeLessThanOrEqual(768);
+    expect(huge.width / huge.height).toBeCloseTo(1.0, 6);
+  });
+
+  it("faktor perspektif lantai: 0.90 belakang → 1.08 depan, clamp di luar", () => {
+    const box = { x: 82, y: 20, width: 860, height: 728 };
+    expect(perspectiveFactorAtY(20, box)).toBeCloseTo(0.9, 9);
+    expect(perspectiveFactorAtY(20 + 728, box)).toBeCloseTo(1.08, 9);
+    expect(perspectiveFactorAtY(20 + 364, box)).toBeCloseTo(0.99, 9);
+    expect(perspectiveFactorAtY(-500, box)).toBeCloseTo(0.9, 9);
+    expect(perspectiveFactorAtY(5000, box)).toBeCloseTo(1.08, 9);
+  });
+
+  it("jepit pita skala 85%–115% seragam + snap-back", () => {
+    const inside = clampToScaleBand(226, 226, 226, 226);
+    expect(inside).toEqual({ width: 226, height: 226, scale: 1, clamped: false });
+    const small = clampToScaleBand(100, 100, 226, 226);
+    expect(small.scale).toBeCloseTo(0.85, 9);
+    expect(small.width).toBeCloseTo(226 * 0.85, 6);
+    expect(small.height).toBeCloseTo(226 * 0.85, 6);
+    expect(small.clamped).toBe(true);
+    const big = clampToScaleBand(400, 400, 226, 226);
+    expect(big.scale).toBeCloseTo(1.15, 9);
+    expect(big.clamped).toBe(true);
+    // Reset Skala Asli = tepat 100% ukuran sejati.
+    const reset = clampToScaleBand(226, 226, 226, 226);
+    expect(reset.scale).toBe(1);
+    expect(reset.clamped).toBe(false);
+  });
+
+  it("alphaTrimBox mengukur bbox alfa terlihat", () => {
+    // Kanvas 4×4: hanya kolom x=1..2, baris y=0..3 terisi (alfa 255).
+    const data = new Array(4 * 4 * 4).fill(0);
+    for (let y = 0; y < 4; y++) {
+      for (const x of [1, 2]) {
+        data[(y * 4 + x) * 4 + 3] = 255;
+      }
+    }
+    expect(alphaTrimBox(data, 4, 4)).toEqual({ wRatio: 0.5, hRatio: 1 });
+    expect(alphaTrimBox(new Array(4 * 4 * 4).fill(0), 4, 4)).toBeNull();
+    expect(alphaTrimBox([], 0, 0)).toBeNull();
+    expect(alphaTrimBox([1, 2, 3], 4, 4)).toBeNull();
   });
 });

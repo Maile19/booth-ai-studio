@@ -14,6 +14,16 @@ export const BOOTH_MARGIN_X = (STAGE_W - EFFECTIVE_BOOTH_W) / 2;
 export const MIN_ASSET_PX = 24;
 export const MAJOR_GRID_CM = 100;
 export const MINOR_GRID_CM = 10;
+/** Fraksi tinggi foto latar yang ditempati interior booth visual.
+ *
+ * Foto pameran 16:9 memuat ~32% langit-langit truss hall di atas fascia dan
+ * lantai lorong di bawah — hanya ~68% tinggi foto adalah interior booth.
+ * Dipakai agar skala cm dikalibrasi ke booth VISUAL, bukan kotak abstrak.
+ */
+export const BOOTH_VISUAL_HEIGHT_RATIO = 0.68;
+/** Batas toleransi Kunci Skala terhadap ukuran kalibrasi sejati (85%–115%). */
+export const SCALE_LOCK_MIN = 0.85;
+export const SCALE_LOCK_MAX = 1.15;
 
 export type BoothDims = {
   booth_width_cm: number;
@@ -83,6 +93,115 @@ export function cmToPx(cm: number, booth: BoothDims): number {
 
 export function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
+}
+
+export type PhotoRect = { width: number; height: number };
+
+/** Rasio bbox alfa terlihat terhadap kanvas PNG (1 = tanpa padding). */
+export type TrimBox = { wRatio: number; hRatio: number };
+
+/** px per cm visual: tinggi interior booth pada foto ↔ tinggi booth (cm).
+ *
+ * `photoH` = tinggi rect foto latar hasil contain-fit (px layar stage).
+ * Fallback ke skala kotak abstrak bila foto belum termuat.
+ */
+export function visualPxPerCm(photoH: number | null, booth: BoothDims): number {
+  const h = booth.booth_height_cm > 0 ? booth.booth_height_cm : 250;
+  if (photoH === null || !(photoH > 0)) return pxPerCm(booth);
+  return Math.max(0.05, ((photoH * BOOTH_VISUAL_HEIGHT_RATIO) / h));
+}
+
+/** Ukuran node kalibrasi sejati (100%) untuk satu aset, menjaga aspek PNG.
+ *
+ * `targetVisibleH` = tinggi fisik × skala; dibagi `hRatio` agar SILUET
+ * terlihat (bukan kanvas PNG berpadding) yang tepat setinggi spec.
+ * Lebar mengikuti aspek natural gambar agar tidak stretch/squash; fallback
+ * ke rasio spec (panjang/tinggi) bila aspek natural tak tersedia.
+ * Hasil di-clamp aman ke dalam stage dengan aspek utuh, min 16px.
+ */
+export function trueNodeSize(
+  asset: AssetDims,
+  pxPerCm: number,
+  trim?: TrimBox | null,
+  naturalAspect?: number | null,
+): { width: number; height: number } {
+  const hRatio = trim && trim.hRatio > 0 ? Math.min(1, trim.hRatio) : 1;
+  const targetVisibleH = Math.max(1, asset.dim_height_cm * pxPerCm);
+  let height = targetVisibleH / hRatio;
+  const aspect =
+    naturalAspect && naturalAspect > 0
+      ? naturalAspect
+      : asset.dim_height_cm > 0
+        ? asset.dim_length_cm / asset.dim_height_cm
+        : 1;
+  let width = height * (aspect > 0 ? aspect : 1);
+  const fit = Math.min(1, STAGE_W / Math.max(1, width), STAGE_H / Math.max(1, height));
+  width = Math.max(16, width * fit);
+  height = Math.max(16, height * fit);
+  return { width, height };
+}
+
+/** Faktor perspektif lantai berdasarkan posisi Y: 0.90 (dinding belakang)
+ * hingga 1.08 (depan lantai). Diterapkan SEKALI saat spawn/drop, bukan
+ * saat drag (agar tidak jitter).
+ */
+export function perspectiveFactorAtY(yPx: number, box: FitRect): number {
+  if (!(box.height > 0)) return 1;
+  const t = clamp((yPx - box.y) / box.height, 0, 1);
+  return 0.9 + t * (1.08 - 0.9);
+}
+
+/** Hitung TrimBox dari piksel RGBA (path rendering; browser mengisi data).
+ *
+ * Mengembalikan rasio bbox alfa terlihat terhadap kanvas, atau null bila
+ * gambar sepenuhnya transparan/kosong. Murni & deterministik (unit-testable).
+ */
+export function alphaTrimBox(
+  data: Uint8ClampedArray | number[],
+  width: number,
+  height: number,
+  alphaThreshold = 8,
+): TrimBox | null {
+  if (!(width > 0) || !(height > 0) || data.length < width * height * 4) return null;
+  let minX = width, minY = height, maxX = -1, maxY = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * 4 + 3] > alphaThreshold) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0) return null;
+  return {
+    wRatio: (maxX - minX + 1) / width,
+    hRatio: (maxY - minY + 1) / height,
+  };
+}
+
+/** Jepit ukuran ke pita toleransi Kunci Skala di sekitar ukuran sejati.
+ *
+ * Skala dihitung seragam dari lebar (Transformer terkunci menjaga aspek);
+ * di luar 85%–115% ukuran dijepit ke batas terdekat (snap-back).
+ */
+export function clampToScaleBand(
+  width: number,
+  height: number,
+  trueWidth: number,
+  trueHeight: number,
+): { width: number; height: number; scale: number; clamped: boolean } {
+  const safeW = Math.max(1, trueWidth);
+  const raw = width / safeW;
+  const scale = clamp(raw, SCALE_LOCK_MIN, SCALE_LOCK_MAX);
+  const clamped = scale !== raw;
+  return {
+    width: safeW * scale,
+    height: Math.max(1, trueHeight) * scale,
+    scale,
+    clamped,
+  };
 }
 
 export type FitRect = { x: number; y: number; width: number; height: number };

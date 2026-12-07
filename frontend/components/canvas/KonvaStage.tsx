@@ -12,6 +12,8 @@ import {
   MAJOR_GRID_CM,
   MINOR_GRID_CM,
   LIGHTING_BG,
+  SCALE_LOCK_MAX,
+  SCALE_LOCK_MIN,
   STAGE_H,
   STAGE_W,
   boothRect,
@@ -50,6 +52,12 @@ type Props = {
   referenceImageUrl?: string | null;
   /** True bila base adalah hasil generate Meta AI (tampil penuh, bukan overlay redup). */
   isGeneratedBase?: boolean;
+  /** Kunci Skala: batasi resize ke aspek + pita 85%–115% ukuran sejati. */
+  scaleLock?: boolean;
+  /** Kalibrasi sejati per placement (null = tak terkalibrasi, bebas). */
+  calibrationForPlacement?: (
+    p: PlacementLike,
+  ) => { lengthCm: number; widthCm: number; heightCm: number; trueW: number; trueH: number } | null;
   onSelect: (id: string | null) => void;
   onChange: (id: string, patch: Partial<PlacementLike>) => void;
   onCommit: () => void;
@@ -113,6 +121,8 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
     light_ambience,
     referenceImageUrl,
     isGeneratedBase = false,
+    scaleLock = true,
+    calibrationForPlacement,
     onSelect,
     onChange,
     onCommit,
@@ -312,7 +322,7 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
         <Text
           x={box.x + 8}
           y={box.y + 14}
-          text={`${(booth.booth_width_cm / 100).toFixed(2)} m  x  ${(booth.booth_length_cm / 100).toFixed(2)} m`}
+          text={`${(booth.booth_width_cm / 100).toFixed(2)} m  x  ${(booth.booth_length_cm / 100).toFixed(2)} m  x  ${(booth.booth_height_cm / 100).toFixed(2)} m`}
           fontSize={16}
           fill="rgba(226,232,240,0.45)"
           fontFamily="monospace"
@@ -372,13 +382,38 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
           ref={trRef}
           rotateEnabled
           flipEnabled={false}
-          keepRatio={false}
+          keepRatio={scaleLock}
+          enabledAnchors={
+            scaleLock
+              ? ["top-left", "top-right", "bottom-left", "bottom-right"]
+              : undefined
+          }
           anchorSize={9}
           anchorStroke="#38bdf8"
           anchorFill="#0b1220"
           borderStroke="#38bdf8"
           borderDash={[4, 3]}
-          boundBoxFunc={(oldBox, newBox) => (newBox.width < 16 || newBox.height < 16 ? oldBox : newBox)}
+          boundBoxFunc={(oldBox, newBox) => {
+            if (newBox.width < 16 || newBox.height < 16) return oldBox;
+            if (!scaleLock) return newBox;
+            // Jepit ke pita 85%–115% ukuran sejati (rasio tak-pendimensian
+            // sehingga imun terhadap skala absolut stage).
+            const node = selectedId ? nodeRefs.current[selectedId] : undefined;
+            const placement = placements.find((p) => p.id === selectedId);
+            const cal = placement && calibrationForPlacement
+              ? calibrationForPlacement(placement)
+              : null;
+            if (!node || !placement || !cal || cal.trueW <= 0) return newBox;
+            const rotated = Math.abs(((node.rotation() % 180) + 180) % 180);
+            if (rotated > 0.5 && rotated < 179.5) return newBox; // AABB rotasi tak eksak
+            const currentRatio = node.width() / Math.max(1, cal.trueW);
+            const nextRatio =
+              currentRatio * (newBox.width / Math.max(1, oldBox.width));
+            if (nextRatio < SCALE_LOCK_MIN || nextRatio > SCALE_LOCK_MAX) {
+              return oldBox; // snap-back: di luar toleransi fisik
+            }
+            return newBox;
+          }}
         />
       </Layer>
 
@@ -417,16 +452,24 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
               fontFamily="monospace"
             />
           ))}
-        {selected && (
-          <Text
-            x={selected.pos_x_px}
-            y={selected.pos_y_px - 16}
-            text={`${Math.round(selected.pos_x_px)},${Math.round(selected.pos_y_px)} · ${Math.round(selected.width_px)}x${Math.round(selected.height_px)} px`}
-            fontSize={11}
-            fill="#7dd3fc"
-            fontFamily="monospace"
-          />
-        )}
+        {selected &&
+          (() => {
+            const cal = calibrationForPlacement ? calibrationForPlacement(selected) : null;
+            const pxLine = `${Math.round(selected.pos_x_px)},${Math.round(selected.pos_y_px)} · ${Math.round(selected.width_px)}x${Math.round(selected.height_px)} px`;
+            const cmLine = cal
+              ? `${cal.lengthCm}×${cal.widthCm}×${cal.heightCm} cm · ${Math.round((selected.width_px / Math.max(1, cal.trueW)) * 100)}%`
+              : null;
+            return (
+              <Text
+                x={selected.pos_x_px}
+                y={selected.pos_y_px - (cmLine ? 30 : 16)}
+                text={cmLine ? `${cmLine}\n${pxLine}` : pxLine}
+                fontSize={11}
+                fill="#7dd3fc"
+                fontFamily="monospace"
+              />
+            );
+          })()}
       </Layer>
 
       {/* 4. LightingOverlayLayer (non-interactive, di atas grid & HUD) */}
