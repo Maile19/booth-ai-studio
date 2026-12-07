@@ -1,4 +1,4 @@
-"""Tahap 4: apply-reference, PromptEnhancer, AIProvider (mock + Replicate), SSRF, E2E render."""
+"""Tahap 4: apply-reference, PromptEnhancer, AIProvider (mock + Muse Image), SSRF, E2E render."""
 from __future__ import annotations
 
 import asyncio
@@ -9,14 +9,18 @@ import time
 from pathlib import Path
 
 import httpx
+import pytest
 from PIL import Image
 
 from app.core.config import settings
 from app.services.ai_renderer import (
     MockRenderAdapter,
-    ExternalHTTPRenderAdapter,
+    MetaImageRenderAdapter,
+    RenderProviderError,
     _is_allowed_target,
+    build_render_edit_prompt,
     get_render_adapter,
+    get_render_status,
 )
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -242,88 +246,148 @@ def test_mock_adapter_png_valid_and_deterministic():
 
 
 # --------------------------------------------------------------------------- 4
-def test_replicate_success_returns_png_output():
+def _b64_png() -> str:
+    import base64
+
+    return base64.b64encode(make_png()).decode("ascii")
+
+
+def test_meta_image_success_persists_png_output():
     captured: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            captured["body"] = json.loads(request.content)
-            return httpx.Response(201, json={"id": "pred_123", "status": "starting"})
-        captured["polled"] = True
-        return httpx.Response(
-            200, json={"id": "pred_123", "status": "succeeded", "output": "https://cdn.example/out.png"}
-        )
+        assert request.url.path == "/v1/images/edits"
+        assert request.headers["authorization"] == "Bearer test-key"
+        captured["content_type"] = request.headers["content-type"]
+        captured["body"] = request.content
+        return httpx.Response(200, json={"data": [{"b64_json": _b64_png()}]})
 
-    adapter = ExternalHTTPRenderAdapter(
-        "black-forest-labs/flux-2-pro:abc123def",
-        "test-key",
+    adapter = MetaImageRenderAdapter(
+        "https://api.meta.ai/v1", "test-key", "muse-image-1.0",
         transport=httpx.MockTransport(handler),
-        poll_interval=0.001,
-        max_poll_seconds=5,
     )
     result = asyncio.run(
         adapter.render(
             make_png(), None, None,
-            "raw prompt", "enhanced prompt", "expo_bright", 0.85, "job-replicate-ok",
+            "raw prompt", "enhanced prompt", "expo_bright", 0.85, "job-meta-ok",
         )
     )
 
-    assert captured.get("polled") is True
-    assert result.provider == "replicate"
-    assert result.mode == "replicate"
+    assert "multipart/form-data" in captured["content_type"]
+    assert b"muse-image-1.0" in captured["body"]
+    assert b"enhanced prompt" in captured["body"]
+    assert result.provider == "muse_image"
+    assert result.mode == "muse_image"
     assert result.fallback_reason is None
-    assert result.output_png_url == "https://cdn.example/out.png"
-    assert captured["body"]["version"] == "abc123def"
-    assert captured["body"]["input"]["prompt"] == "enhanced prompt"
-    assert captured["body"]["input"]["image"].startswith("data:image/png;base64,")
+    assert result.output_png_url.startswith("/media/renders/job-meta-ok/")
+    stored = _storage_path(result.output_png_url)
+    assert stored.exists()
+    assert stored.read_bytes().startswith(PNG_MAGIC)
 
 
-def test_replicate_http_error_falls_back_with_reason():
+def test_meta_image_retries_once_on_transient_then_succeeds(monkeypatch):
+    calls = {"n": 0}
+    monkeypatch.setattr("app.services.ai_renderer._RENDER_RETRY_BACKOFF_SECONDS", 0.001)
+
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(402, json={"detail": "insufficient credits"})
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(503, text="overloaded")
+        return httpx.Response(200, json={"data": [{"b64_json": _b64_png()}]})
 
-    adapter = ExternalHTTPRenderAdapter(
-        "owner/model:version123",
-        "test-key",
+    adapter = MetaImageRenderAdapter(
+        "https://api.meta.ai/v1", "test-key", "muse-image-1.0",
         transport=httpx.MockTransport(handler),
-        poll_interval=0.001,
     )
     result = asyncio.run(
         adapter.render(
-            make_png(), None, None, "raw", "enhanced", "expo_bright", 0.85, "job-replicate-402"
+            make_png(), None, None, "raw", "enhanced", "expo_bright", 0.85, "job-meta-retry"
         )
     )
 
-    assert result.provider == "mock"
-    assert result.mode == "mock"
-    assert result.fallback_reason is not None
-    assert "replicate" in result.fallback_reason
-    assert "402" in result.fallback_reason
+    assert calls["n"] == 2
+    assert result.provider == "muse_image"
     assert _storage_path(result.output_png_url).exists()
 
 
-def test_replicate_prediction_failed_falls_back_with_reason():
+def test_meta_image_hard_fails_on_401_without_mock(monkeypatch):
+    calls = {"n": 0}
+    monkeypatch.setattr("app.services.ai_renderer._RENDER_RETRY_BACKOFF_SECONDS", 0.001)
+
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            return httpx.Response(201, json={"id": "pred_fail", "status": "starting"})
-        return httpx.Response(200, json={"status": "failed", "error": "model crashed"})
+        calls["n"] += 1
+        return httpx.Response(401, json={"detail": "bad key"})
 
-    adapter = ExternalHTTPRenderAdapter(
-        "owner/model:version123",
-        "test-key",
+    adapter = MetaImageRenderAdapter(
+        "https://api.meta.ai/v1", "test-key", "muse-image-1.0",
         transport=httpx.MockTransport(handler),
-        poll_interval=0.001,
     )
-    result = asyncio.run(
-        adapter.render(
-            make_png(), None, None, "raw", "enhanced", "expo_bright", 0.85, "job-replicate-fail"
+    with pytest.raises(RenderProviderError) as excinfo:
+        asyncio.run(
+            adapter.render(
+                make_png(), None, None, "raw", "enhanced", "expo_bright", 0.85, "job-meta-401"
+            )
         )
-    )
 
-    assert result.provider == "mock"
-    assert result.fallback_reason is not None
-    assert "failed" in result.fallback_reason
-    assert "model crashed" in result.fallback_reason
+    assert calls["n"] == 1  # deterministik: tanpa retry
+    assert excinfo.value.provider == "muse_image"
+    assert excinfo.value.status_code == 401
+
+
+def test_meta_image_gives_up_after_retry_exhausted(monkeypatch):
+    calls = {"n": 0}
+    monkeypatch.setattr("app.services.ai_renderer._RENDER_RETRY_BACKOFF_SECONDS", 0.001)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(503, text="still down")
+
+    adapter = MetaImageRenderAdapter(
+        "https://api.meta.ai/v1", "test-key", "muse-image-1.0",
+        transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(RenderProviderError):
+        asyncio.run(
+            adapter.render(
+                make_png(), None, None, "raw", "enhanced", "expo_bright", 0.85, "job-meta-down"
+            )
+        )
+
+    assert calls["n"] == 2  # tepat 1x retry, lalu hard-fail (tanpa mock)
+
+
+def test_render_status_reports_muse_image_mock_unconfigured(monkeypatch):
+    monkeypatch.setattr(settings, "ai_render_force_mock", True)
+    assert get_render_status()["provider"] == "mock"
+    monkeypatch.setattr(settings, "ai_render_force_mock", False)
+    monkeypatch.setattr(settings, "model_api_key", "k")
+    monkeypatch.setattr(settings, "meta_ai_base_url", "https://api.meta.ai/v1")
+    status = get_render_status()
+    assert status == {"provider": "muse_image", "model": "muse-image-1.0", "live": True}
+    monkeypatch.setattr(settings, "model_api_key", "")
+    status = get_render_status()
+    assert status["provider"] == "unconfigured"
+    assert status["live"] is False
+
+
+def test_render_edit_prompt_fidelity_gradation():
+    strict = build_render_edit_prompt(
+        prompt_raw="booth", prompt_enhanced=None,
+        lighting_preset="expo_bright", strictness_level=0.9,
+    )
+    assert "Strictly preserve the exact placement" in strict
+    assert "house" in strict and "watermark" in strict
+    loose = build_render_edit_prompt(
+        prompt_raw="booth", prompt_enhanced=None,
+        lighting_preset="warm_gallery", strictness_level=0.1,
+    )
+    assert "creatively refine" in loose
+    assert "3200K" in loose
+    enhanced = build_render_edit_prompt(
+        prompt_raw="raw", prompt_enhanced="ENHANCED", lighting_preset="x",
+        strictness_level=0.85,
+    )
+    assert "ENHANCED" in enhanced
 
 
 def test_get_render_adapter_respects_force_mock(monkeypatch):

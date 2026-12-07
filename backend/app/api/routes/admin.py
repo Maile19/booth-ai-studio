@@ -440,7 +440,11 @@ async def get_system_monitor(db: AsyncSession = Depends(get_db)):
             "lora_jobs": lora_jobs_result if lora_jobs_result is not None else 0
         },
         "integrations": {
-            "replicate_render": "configured",
+            "muse_image_render": (
+                "live"
+                if (getattr(settings, "model_api_key", "") or "").strip()
+                else "unconfigured"
+            ),
             "bg_removal": "replicate-server" if settings.bg_removal_server_enabled else "client-side",
             "lora_training": "mock",
             "storage": "local"

@@ -12,7 +12,7 @@ from app.db.models import Project, RenderJob, User
 from app.db.session import AsyncSessionLocal, get_db
 from app.schemas.ai import PromptEnhanceRequest, PromptEnhanceResponse, RenderAcceptedResponse, RenderJobRead
 from app.services.ai_enhancer import build_design_context, get_prompt_enhancer
-from app.services.ai_renderer import RenderResult, get_render_adapter
+from app.services.ai_renderer import RenderResult, get_render_adapter, get_render_status
 from dataclasses import replace
 
 from app.services.ai_enhancer import merge_enhanced_prompt
@@ -193,6 +193,13 @@ async def trigger_render(
     if not project or project.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project tidak ditemukan")
 
+    render_mode = get_render_status()["provider"]
+    if render_mode == "unconfigured":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Render belum dikonfigurasi (MODEL_API_KEY kosong).",
+        )
+
     composite_bytes = await composite.read()
     mask_bytes = await protection_mask.read() if protection_mask else None
     layout_bytes = await layout_guide.read() if layout_guide else None
@@ -282,7 +289,13 @@ async def trigger_render(
         strictness_level=strictness_level,
     )
 
-    return RenderAcceptedResponse(job_id=job.id, status="queued", mode="mock")
+    return RenderAcceptedResponse(job_id=job.id, status="queued", mode=render_mode)
+
+
+@router.get("/ai/render-status")
+async def render_status(user: User = Depends(get_current_user)) -> dict:
+    """Status provider render aktif (tanpa secret) untuk badge frontend."""
+    return get_render_status()
 
 
 @router.get("/render-jobs/{job_id}", response_model=RenderJobRead)

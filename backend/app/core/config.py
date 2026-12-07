@@ -141,6 +141,8 @@ class Settings(BaseSettings):
     model_api_key: str | None = None
     meta_ai_base_url: str = "https://api.meta.ai/v1"
     meta_ai_image_model: str = "muse-image-1.0"
+    # Override opsional model render final; kosong = pakai meta_ai_image_model.
+    meta_ai_render_model: str | None = None
     # Batas baca Meta AI; 150s aman di bawah proxy_read_timeout Nginx 180s.
     meta_ai_timeout_seconds: float = 150.0
     webhook_hmac_secret: str = "default_secret_for_dev_only"

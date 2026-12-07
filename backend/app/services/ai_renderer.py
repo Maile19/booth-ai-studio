@@ -1,25 +1,25 @@
-"""Provider adapter AI Render (Replicate / endpoint HTTP kustom / Mock).
+"""Provider adapter AI Render (Muse Image / Mock).
 
 Abstraksi `AIProvider` (ABC) dipisahkan dari sintaks provider:
-  * `MockRenderAdapter`          — PNG valid & deterministik lewat Pillow, tanpa jaringan.
-  * `ExternalHTTPRenderAdapter`  — Replicate Predictions API (slug `owner/model:version`
-                                  atau URL `/v1/models/{owner}/{name}/predictions`) atau
-                                  endpoint HTTP kustom (multipart + JSON output).
+  * `MetaImageRenderAdapter` — Muse Image `/images/edits` (produksi).
+  * `MockRenderAdapter`      — PNG valid & deterministik lewat Pillow, tanpa
+                              jaringan; HANYA bila `AI_RENDER_FORCE_MOCK=true`.
+  * `UnconfiguredRenderAdapter` — gagal-cepat eksplisit bila kunci render
+                                  belum dikonfigurasi (bukan mock diam-diam).
 
-Aturan [00]: bila `GPU_RENDER_API_URL` / `GPU_RENDER_API_KEY` kosong, otomatis memakai
-MockRenderAdapter (aman di VPS tanpa GPU). Bila provider eksternal gagal, TIDAK disembunyikan:
-error asli dilogs (`logger.error`/`logger.warning`) dan dilaporkan kembali melalui
-`RenderResult.fallback_reason` + `provider="mock"`, supaya bisa didebug di produksi.
+Aturan: kegagalan provider TIDAK PERNAH fallback diam-diam ke mock di
+produksi — job ditandai `failed` dengan alasan eksplisit. Kredensial
+Replicate warisan (`GPU_RENDER_*` / `AI_RENDER_*`) sengaja diabaikan.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import io
 import ipaddress
 import logging
 import os
-import re
 import socket
 import time
 from abc import ABC, abstractmethod
@@ -35,11 +35,6 @@ from app.storage import get_storage
 
 logger = logging.getLogger("booth.ai_render")
 
-_REPLICATE_API = "https://api.replicate.com/v1"
-_SLUG_RE = re.compile(
-    r"^(?P<owner>[A-Za-z0-9._-]+)/(?P<name>[A-Za-z0-9._-]+)"
-    r"(?::(?P<version>[A-Za-z0-9._-]+))?$"
-)
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
@@ -59,8 +54,8 @@ class RenderResult:
 
     output_png_url: str
     render_time_ms: int
-    mode: str            # mock | live | replicate
-    provider: str        # mock | replicate | external-http
+    mode: str            # mock | muse_image
+    provider: str        # mock | muse_image
     fallback_reason: str | None = None
 
 
@@ -94,19 +89,6 @@ def _redact(text: str | None, secret: str | None) -> str:
     if not secret:
         return text[:500]
     return text.replace(secret, "***")[:500]
-
-
-def _data_uri(composite_bytes: bytes) -> str:
-    encoded = base64.b64encode(composite_bytes).decode("ascii")
-    return f"data:image/png;base64,{encoded}"
-
-
-def _first_output(output: object) -> str | None:
-    if isinstance(output, str) and output.strip():
-        return output.strip()
-    if isinstance(output, list) and output and isinstance(output[0], str):
-        return output[0].strip()
-    return None
 
 
 def _resolve_public_target(url: str) -> bool:
@@ -163,9 +145,9 @@ async def _is_allowed_target(url: str) -> bool:
         return False
 
 
-def _validate_png(payload: bytes) -> None:
+def _validate_png(payload: bytes, provider: str = "mock") -> None:
     if not payload.startswith(_PNG_MAGIC):
-        raise RenderProviderError("mock", "composite bukan file PNG valid (header PNG tidak ditemukan)")
+        raise RenderProviderError(provider, "composite bukan file PNG valid (header PNG tidak ditemukan)")
 
 
 def _safe_host(url: str) -> str:
@@ -248,108 +230,137 @@ class MockRenderAdapter(AIProvider):
         )
 
 
-class _ReplicateTarget:
-    __slots__ = ("kind", "owner", "name", "version")
+# --------------------------------------------------------------------------- #
+# Muse Image render adapter (provider render produksi)
+# --------------------------------------------------------------------------- #
 
-    def __init__(self, kind: str, owner: str = "", name: str = "", version: str | None = None) -> None:
-        self.kind = kind          # "model" (latest) | "prediction" (butuh version)
-        self.owner = owner
-        self.name = name
-        self.version = version
+_META_EDITS_PATH = "/images/edits"
+_META_OUTPUT_FORMAT = "png"
+_META_EDITS_SIZE = "1792x1024"
+# Retry TEPAT SEKALI (backoff detik) hanya untuk kegagalan transien.
+_RENDER_RETRY_BACKOFF_SECONDS = 2.0
+_RENDER_MAX_ATTEMPTS = 2
+_TRANSIENT_RENDER_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+# Kunci booth pameran (natural-language negatives, warisan 53df336):
+# render final tidak boleh berubah menjadi rumah/fasad permanen.
+_BOOTH_LOCK_NEGATIVES = (
+    "Do not turn this into a house, residential facade, apartment interior, "
+    "or permanent retail room. Keep an open trade-show exhibition booth "
+    "context. Do not add watermarks, logos, or distorted text."
+)
+
+_LIGHTING_INSTRUCTIONS = {
+    "expo_bright": "Bright neutral expo hall lighting (around 5500K studio feel).",
+    "warm_gallery": "Warm gallery tungsten ambience (around 3200K).",
+    "tech_neon": "Cyber blue and magenta neon accent lighting.",
+    "daylight_atrium": "Soft natural daylight rays as in an atrium.",
+}
 
 
-def _parse_replicate_target(api_url: str) -> _ReplicateTarget | None:
-    """Kembalikan target Replicate bila api_url merujuk Replicate, selain itu None."""
-    value = api_url.strip()
-    if value.startswith(("http://", "https://")):
-        parsed = urlparse(value)
-        if "replicate.com" not in (parsed.hostname or ""):
-            return None
-        parts = [p for p in parsed.path.split("/") if p]
-        if "models" in parts and "predictions" in parts:
-            idx = parts.index("models")
-            if len(parts) >= idx + 3:
-                return _ReplicateTarget("model", parts[idx + 1], parts[idx + 2], None)
-        return _ReplicateTarget("prediction")
-    match = _SLUG_RE.match(value)
-    if not match:
-        return None
-    return _ReplicateTarget(
-        "prediction" if match.group("version") else "model",
-        match.group("owner"),
-        match.group("name"),
-        match.group("version"),
+def _strictness_fidelity_block(strictness_level: float) -> str:
+    """Terjemahkan slider 0-1 menjadi instruksi fidelitas edit graduated."""
+    try:
+        level = float(strictness_level)
+    except (TypeError, ValueError):
+        level = 0.85
+    level = max(0.0, min(1.0, level))
+    if level >= 0.75:
+        return (
+            "Strictly preserve the exact placement, scale, silhouette, and "
+            "identity of every placed furniture and asset item and the booth "
+            "geometry; only upgrade photorealistic lighting, shadows, "
+            "reflections, and material realism."
+        )
+    if level >= 0.4:
+        return (
+            "Preserve the booth layout and the position and identity of every "
+            "placed item, while refining shapes, finishes, lighting, and "
+            "shadows for photorealism."
+        )
+    return (
+        "Keep the overall booth layout recognizable, but feel free to "
+        "creatively refine furniture shapes, finishes, lighting, and mood "
+        "for a striking photorealistic render."
     )
 
 
-class ExternalHTTPRenderAdapter(AIProvider):
-    """Provider eksternal: Replicate Predictions API atau endpoint HTTP kustom."""
+def build_render_edit_prompt(
+    *,
+    prompt_raw: str,
+    prompt_enhanced: str | None,
+    lighting_preset: str,
+    strictness_level: float,
+) -> str:
+    """Susun prompt edit Muse Image dari konteks studio (pure, unit-testable)."""
+    base = (prompt_enhanced or prompt_raw or "").strip() or "Photorealistic exhibition booth render"
+    lighting = _LIGHTING_INSTRUCTIONS.get(
+        (lighting_preset or "").strip().lower(),
+        "Neutral exhibition hall lighting.",
+    )
+    parts = [
+        "Photorealistic final render of this exhibition booth, edited from the attached canvas image.",
+        f"Design direction: {base}",
+        f"Lighting: {lighting}",
+        _strictness_fidelity_block(strictness_level),
+        _BOOTH_LOCK_NEGATIVES,
+    ]
+    return " ".join(parts)
 
-    provider_name = "external-http"
+
+class MetaImageRenderAdapter(AIProvider):
+    """Render final via Muse Image `/images/edits` (img2img terverifikasi).
+
+    Kontrak identik dengan klien Base Generate (`meta_ai_image.py`):
+    multipart `image` = Canvas Composite PNG, `output_format=png`,
+    respons `b64_json` (atau unduh bila `url`), lalu persist lokal.
+    Tepat 1x retry untuk transien; selain itu hard-fail eksplisit —
+    TIDAK PERNAH fallback diam-diam ke mock.
+    """
+
+    provider_name = "muse_image"
 
     def __init__(
         self,
-        api_url: str,
+        base_url: str,
         api_key: str,
+        model: str,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
-        max_poll_seconds: float = 600.0,
-        poll_interval: float = 2.0,
-        input_fields: dict[str, str] | None = None,
     ) -> None:
-        self.api_url = api_url.strip()
+        self.base_url = base_url.rstrip("/")
         self.api_key = api_key
+        self.model = model
         self._transport = transport
-        self._max_poll_seconds = max_poll_seconds
-        self._poll_interval = poll_interval
-        self._input_fields = input_fields or {"prompt": "{prompt}", "image": "{image}"}
-        self._fallback = MockRenderAdapter()
 
-    @property
-    def _target(self) -> _ReplicateTarget | None:
-        return _parse_replicate_target(self.api_url)
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=10.0, read=300.0, write=60.0, pool=10.0),
+            transport=self._transport,
+        )
 
-    @property
-    def active_provider(self) -> str:
-        return "replicate" if self._target else "external-http"
+    async def _download(self, client: httpx.AsyncClient, url: str) -> bytes:
+        try:
+            res = await client.get(url)
+        except (httpx.TimeoutException, httpx.HTTPError) as exc:
+            raise RenderProviderError(
+                self.provider_name, f"unduh output gagal ({exc.__class__.__name__})"
+            ) from exc
+        if res.status_code != 200 or not res.content.startswith(_PNG_MAGIC):
+            raise RenderProviderError(
+                self.provider_name,
+                f"unduh output gagal (HTTP {res.status_code}, bukan PNG)",
+                status_code=res.status_code,
+            )
+        return res.content
 
-    def _build_input(
-        self,
-        prompt_raw: str,
-        prompt_enhanced: str | None,
-        lighting_preset: str,
-        strictness_level: float,
-        composite_bytes: bytes,
-        job_id: str,
-    ) -> dict[str, Any]:
-        prompt = (prompt_enhanced or prompt_raw or "").strip()
-        variables = {
-            "prompt": prompt,
-            "image": _data_uri(composite_bytes),
-            "lighting": lighting_preset,
-            "strictness": str(strictness_level),
-            "job_id": job_id,
-        }
-        input_data: dict[str, Any] = {}
-        for key, template in self._input_fields.items():
-            try:
-                input_data[key] = template.format(**variables)
-            except KeyError as exc:
-                raise RenderProviderError(
-                    self.active_provider,
-                    f"template input field {key!r} merujuk placeholder tak dikenal: {exc}",
-                ) from exc
-        return input_data
+    def _is_transient(self, exc: BaseException, status: int | None) -> bool:
+        if isinstance(exc, httpx.TimeoutException):
+            return True
+        if isinstance(exc, httpx.HTTPError):
+            return True
+        return status is not None and status in _TRANSIENT_RENDER_STATUSES
 
-    @staticmethod
-    def _extract_output(body: dict[str, Any]) -> str | None:
-        for key in ("output_png_url", "output_url", "url"):
-            value = body.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-        return _first_output(body.get("output"))
-
-    # ------------------------------------------------------------------- render
     async def render(
         self,
         composite_bytes: bytes,
@@ -361,253 +372,120 @@ class ExternalHTTPRenderAdapter(AIProvider):
         strictness_level: float,
         job_id: str,
     ) -> RenderResult:
-        if not self.api_url or not self.api_key:
-            return await self._fallback_to_mock(
-                job_id,
-                "konfigurasi provider kosong (GPU_RENDER_API_URL / GPU_RENDER_API_KEY)",
-                composite_bytes, mask_bytes, layout_bytes,
-                prompt_raw, prompt_enhanced, lighting_preset, strictness_level,
-            )
-
-        _validate_png(composite_bytes)
-        target = self._target
+        _validate_png(composite_bytes, self.provider_name)
+        prompt = build_render_edit_prompt(
+            prompt_raw=prompt_raw,
+            prompt_enhanced=prompt_enhanced,
+            lighting_preset=lighting_preset,
+            strictness_level=strictness_level,
+        )
         started = time.perf_counter()
-
-        if target is not None:
-            return await self._render_replicate(
-                target, composite_bytes, mask_bytes, layout_bytes,
-                prompt_raw, prompt_enhanced, lighting_preset, strictness_level, job_id, started,
-            )
-
-        if not await _is_allowed_target(self.api_url):
-            return await self._fallback_to_mock(
-                job_id,
-                f"target dilarang SSRF: {_safe_host(self.api_url)}",
-                composite_bytes, mask_bytes, layout_bytes,
-                prompt_raw, prompt_enhanced, lighting_preset, strictness_level,
-            )
-
-        return await self._render_generic_http(
-            composite_bytes, mask_bytes, layout_bytes,
-            prompt_raw, prompt_enhanced, lighting_preset, strictness_level, job_id, started,
-        )
-
-    async def _render_replicate(
-        self,
-        target: _ReplicateTarget,
-        composite_bytes: bytes,
-        mask_bytes: bytes | None,
-        layout_bytes: bytes | None,
-        prompt_raw: str,
-        prompt_enhanced: str | None,
-        lighting_preset: str,
-        strictness_level: float,
-        job_id: str,
-        started: float,
-    ) -> RenderResult:
-        if not target.owner or not target.name:
-            return await self._fallback_to_mock(
-                job_id,
-                "Replicate butuh model `owner/model` (atau URL /v1/models/owner/model/predictions)",
-                composite_bytes, mask_bytes, layout_bytes,
-                prompt_raw, prompt_enhanced, lighting_preset, strictness_level,
-            )
-
-        input_data = self._build_input(
-            prompt_raw, prompt_enhanced, lighting_preset, strictness_level, composite_bytes, job_id
-        )
-        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
-
-        if target.kind == "model":
-            create_url = f"{_REPLICATE_API}/models/{target.owner}/{target.name}/predictions"
-            payload: dict[str, Any] = {"input": input_data}
-        else:
-            if not target.version:
-                return await self._fallback_to_mock(
-                    job_id,
-                    "Replicate butuh versi model (format: owner/model:version)",
-                    composite_bytes, mask_bytes, layout_bytes,
-                    prompt_raw, prompt_enhanced, lighting_preset, strictness_level,
+        last_error: RenderProviderError | None = None
+        for attempt in range(1, _RENDER_MAX_ATTEMPTS + 1):
+            try:
+                image_bytes = await self._edit_once(
+                    composite_bytes=composite_bytes, prompt=prompt, job_id=job_id,
                 )
-            create_url = f"{_REPLICATE_API}/predictions"
-            payload = {"version": target.version, "input": input_data}
+            except RenderProviderError as exc:
+                last_error = exc
+                transient = exc.status_code in _TRANSIENT_RENDER_STATUSES or (
+                    exc.status_code is None and "jaringan" in exc.detail.lower()
+                ) or "timeout" in exc.detail.lower()
+                network = isinstance(exc.__cause__, (httpx.TimeoutException, httpx.HTTPError))
+                if (transient or network) and attempt < _RENDER_MAX_ATTEMPTS:
+                    logger.warning(
+                        "Render Muse gagal transien (%s) — retry %d/%d dalam %.0fs | job=%s",
+                        exc.detail[:160], attempt + 1, _RENDER_MAX_ATTEMPTS,
+                        _RENDER_RETRY_BACKOFF_SECONDS, job_id,
+                    )
+                    await asyncio.sleep(_RENDER_RETRY_BACKOFF_SECONDS)
+                    continue
+                logger.error(
+                    "Render Muse gagal | job=%s | status=%s | detail=%s",
+                    job_id, exc.status_code, exc.detail,
+                )
+                raise
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            storage = get_storage()
+            output_url = await storage.save(
+                f"renders/{job_id}/final_render.png", image_bytes, "image/png"
+            )
+            logger.info(
+                "Render Muse berhasil | job=%s | model=%s | %dms | %d bytes",
+                job_id, self.model, elapsed_ms, len(image_bytes),
+            )
+            return RenderResult(
+                output_png_url=output_url,
+                render_time_ms=elapsed_ms,
+                mode="muse_image",
+                provider="muse_image",
+            )
+        assert last_error is not None  # pragma: no cover - loop selalu return/raise
+        raise last_error
 
-        prediction_id = ""
+    async def _edit_once(
+        self, *, composite_bytes: bytes, prompt: str, job_id: str
+    ) -> bytes:
         try:
             async with self._client() as client:
-                create_res = await client.post(create_url, headers=headers, json=payload)
-                if create_res.status_code not in {201, 202}:
-                    raise RenderProviderError(
-                        "replicate",
-                        f"create prediction HTTP {create_res.status_code}: "
-                        f"{_redact(create_res.text, self.api_key)}",
-                        status_code=create_res.status_code,
-                    )
-                prediction_id = create_res.json().get("id", "")
-                if not prediction_id:
-                    raise RenderProviderError("replicate", "respons tidak berisi `id` prediksi")
-                output_url = await self._await_prediction(client, prediction_id, headers)
-        except RenderProviderError as exc:
-            logger.error(
-                "Render Replicate gagal | job=%s | model=%s/%s | version=%s | status=%s | detail=%s",
-                job_id, target.owner, target.name, target.version or "latest",
-                exc.status_code, exc.detail,
-            )
-            return await self._fallback_to_mock(
-                job_id, f"replicate: {exc.detail}",
-                composite_bytes, mask_bytes, layout_bytes,
-                prompt_raw, prompt_enhanced, lighting_preset, strictness_level,
-            )
+                resp = await client.post(
+                    f"{self.base_url}{_META_EDITS_PATH}",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    data={
+                        "model": self.model,
+                        "prompt": prompt,
+                        "output_format": _META_OUTPUT_FORMAT,
+                        "size": _META_EDITS_SIZE,
+                    },
+                    files=[("image", ("composite.png", composite_bytes, "image/png"))],
+                )
         except (httpx.TimeoutException, httpx.HTTPError) as exc:
-            logger.error(
-                "Render Replicate gagal (jaringan) | job=%s | model=%s/%s | error=%s",
-                job_id, target.owner, target.name, exc.__class__.__name__,
+            raise RenderProviderError(
+                self.provider_name, f"jaringan: {exc.__class__.__name__}"
+            ) from exc
+        if resp.status_code != 200:
+            raise RenderProviderError(
+                self.provider_name,
+                f"HTTP {resp.status_code}: {_redact(resp.text, self.api_key)}",
+                status_code=resp.status_code,
             )
-            return await self._fallback_to_mock(
-                job_id, f"replicate: jaringan: {exc.__class__.__name__}",
-                composite_bytes, mask_bytes, layout_bytes,
-                prompt_raw, prompt_enhanced, lighting_preset, strictness_level,
-            )
-        except Exception as exc:  # noqa: BLE001 - fallback harus selalu dijanjikan
-            logger.exception(
-                "Render Replicate error tak terduga | job=%s | model=%s/%s", job_id, target.owner, target.name
-            )
-            return await self._fallback_to_mock(
-                job_id, f"replicate: {exc.__class__.__name__}: {exc}",
-                composite_bytes, mask_bytes, layout_bytes,
-                prompt_raw, prompt_enhanced, lighting_preset, strictness_level,
-            )
-
-        elapsed_ms = int((time.perf_counter() - started) * 1000)
-        logger.info(
-            "Render Replicate berhasil | job=%s | model=%s/%s | prediction=%s | %dms",
-            job_id, target.owner, target.name, prediction_id, elapsed_ms,
-        )
-        return RenderResult(
-            output_png_url=output_url,
-            render_time_ms=elapsed_ms,
-            mode="replicate",
-            provider="replicate",
-        )
-
-    async def _await_prediction(
-        self, client: httpx.AsyncClient, prediction_id: str, headers: dict[str, str]
-    ) -> str:
-        deadline = time.monotonic() + self._max_poll_seconds
-        interval = self._poll_interval
-        url = f"{_REPLICATE_API}/predictions/{prediction_id}"
-        while True:
-            await asyncio.sleep(interval)
-            interval = min(interval * 1.5, 10.0)
-            if time.monotonic() >= deadline:
-                raise RenderProviderError("replicate", "timeout menunggu prediksi selesai")
-            res = await client.get(url, headers=headers)
-            if res.status_code != 200:
-                raise RenderProviderError(
-                    "replicate",
-                    f"poll HTTP {res.status_code}: {_redact(res.text, self.api_key)}",
-                    status_code=res.status_code,
-                )
-            body = res.json()
-            status = body.get("status")
-            if status == "succeeded":
-                output_url = _first_output(body.get("output"))
-                if not output_url:
-                    raise RenderProviderError("replicate", "prediksi selesai tanpa output URL")
-                return output_url
-            if status in {"failed", "canceled"}:
-                raise RenderProviderError(
-                    "replicate",
-                    f"prediksi {status}: {body.get('error') or body.get('logs') or 'tanpa detail'}",
-                )
-            # processing / starting / canceling: lanjut polling
-
-    async def _render_generic_http(
-        self,
-        composite_bytes: bytes,
-        mask_bytes: bytes | None,
-        layout_bytes: bytes | None,
-        prompt_raw: str,
-        prompt_enhanced: str | None,
-        lighting_preset: str,
-        strictness_level: float,
-        job_id: str,
-        started: float,
-    ) -> RenderResult:
-        headers = {"Authorization": f"Bearer {self.api_key}"}
-        files: dict[str, Any] = {"composite": ("composite.png", composite_bytes, "image/png")}
-        if mask_bytes:
-            files["mask"] = ("mask.png", mask_bytes, "image/png")
-        if layout_bytes:
-            files["layout"] = ("layout.png", layout_bytes, "image/png")
-        data = {
-            "prompt": prompt_enhanced or prompt_raw,
-            "lighting_preset": lighting_preset,
-            "strictness_level": str(strictness_level),
-            "job_id": job_id,
-        }
         try:
+            body = resp.json()
+        except ValueError as exc:
+            raise RenderProviderError(self.provider_name, "respons bukan JSON") from exc
+        data = body.get("data") or []
+        item = data[0] if isinstance(data, list) and data else {}
+        if not isinstance(item, dict):
+            raise RenderProviderError(self.provider_name, "respons tanpa item data")
+        b64 = item.get("b64_json")
+        if isinstance(b64, str) and b64.strip():
+            try:
+                raw = base64.b64decode(b64)
+            except (ValueError, binascii.Error) as exc:
+                raise RenderProviderError(
+                    self.provider_name, "b64_json tidak valid"
+                ) from exc
+            if not raw.startswith(_PNG_MAGIC):
+                raise RenderProviderError(
+                    self.provider_name, "output bukan PNG valid"
+                )
+            return raw
+        url = item.get("url")
+        if isinstance(url, str) and url.strip():
             async with self._client() as client:
-                res = await client.post(self.api_url, data=data, files=files, headers=headers)
-                if res.status_code not in {200, 201}:
-                    raise RenderProviderError(
-                        self.active_provider,
-                        f"HTTP {res.status_code}: {_redact(res.text, self.api_key)}",
-                        status_code=res.status_code,
-                    )
-                try:
-                    body = res.json()
-                except ValueError as exc:
-                    raise RenderProviderError(self.active_provider, "respons bukan JSON") from exc
-                output_url = self._extract_output(body)
-                if not output_url:
-                    raise RenderProviderError(
-                        self.active_provider, "respons tidak memuat output_png_url/output/url"
-                    )
-        except RenderProviderError as exc:
-            logger.error(
-                "Render HTTP gagal | job=%s | url=%s | status=%s | detail=%s",
-                job_id, _safe_host(self.api_url), exc.status_code, exc.detail,
-            )
-            return await self._fallback_to_mock(
-                job_id, f"{self.active_provider}: {exc.detail}",
-                composite_bytes, mask_bytes, layout_bytes,
-                prompt_raw, prompt_enhanced, lighting_preset, strictness_level,
-            )
-        except (httpx.TimeoutException, httpx.HTTPError) as exc:
-            logger.error(
-                "Render HTTP gagal (jaringan) | job=%s | url=%s | error=%s",
-                job_id, _safe_host(self.api_url), exc.__class__.__name__,
-            )
-            return await self._fallback_to_mock(
-                job_id, f"{self.active_provider}: jaringan: {exc.__class__.__name__}",
-                composite_bytes, mask_bytes, layout_bytes,
-                prompt_raw, prompt_enhanced, lighting_preset, strictness_level,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("Render HTTP error tak terduga | job=%s", job_id)
-            return await self._fallback_to_mock(
-                job_id, f"{self.active_provider}: {exc.__class__.__name__}: {exc}",
-                composite_bytes, mask_bytes, layout_bytes,
-                prompt_raw, prompt_enhanced, lighting_preset, strictness_level,
-            )
-
-        elapsed_ms = int((time.perf_counter() - started) * 1000)
-        logger.info(
-            "Render HTTP berhasil | job=%s | url=%s | %dms",
-            job_id, _safe_host(self.api_url), elapsed_ms,
-        )
-        return RenderResult(
-            output_png_url=output_url,
-            render_time_ms=elapsed_ms,
-            mode="live",
-            provider=self.active_provider,
+                return await self._download(client, url.strip())
+        raise RenderProviderError(
+            self.provider_name, "respons tidak memuat b64_json/url"
         )
 
-    async def _fallback_to_mock(
+
+class UnconfiguredRenderAdapter(AIProvider):
+    """Adapter gagal-cepat bila kunci render belum dikonfigurasi (bukan mock)."""
+
+    provider_name = "unconfigured"
+
+    async def render(
         self,
-        job_id: str,
-        reason: str,
         composite_bytes: bytes,
         mask_bytes: bytes | None,
         layout_bytes: bytes | None,
@@ -615,42 +493,49 @@ class ExternalHTTPRenderAdapter(AIProvider):
         prompt_enhanced: str | None,
         lighting_preset: str,
         strictness_level: float,
+        job_id: str,
     ) -> RenderResult:
-        safe_reason = _redact(reason, self.api_key)
-        logger.warning(
-            "Fallback ke MockRenderAdapter | provider=%s | job=%s | reason=%s",
-            self.active_provider, job_id, safe_reason,
-        )
-        result = await self._fallback.render(
-            composite_bytes, mask_bytes, layout_bytes,
-            prompt_raw, prompt_enhanced, lighting_preset, strictness_level, job_id,
-        )
-        return RenderResult(
-            output_png_url=result.output_png_url,
-            render_time_ms=result.render_time_ms,
-            mode="mock",
-            provider="mock",
-            fallback_reason=safe_reason,
+        raise RenderProviderError(
+            self.provider_name,
+            "MODEL_API_KEY belum dikonfigurasi — render Muse Image tidak tersedia",
         )
 
-    def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            timeout=httpx.Timeout(connect=10.0, read=300.0, write=60.0, pool=10.0),
-            transport=self._transport,
-            follow_redirects=False,
-        )
+
+def get_render_status() -> dict[str, Any]:
+    """Status provider render aktif (aman untuk frontend; tanpa secret)."""
+    if getattr(settings, "ai_render_force_mock", False):
+        return {"provider": "mock", "model": "mock", "live": False}
+    base_url = (getattr(settings, "meta_ai_base_url", "") or "").strip()
+    api_key = (getattr(settings, "model_api_key", "") or "").strip()
+    model = (
+        (getattr(settings, "meta_ai_render_model", "") or "").strip()
+        or (getattr(settings, "meta_ai_image_model", "") or "").strip()
+        or "muse-image-1.0"
+    )
+    if base_url and api_key:
+        return {"provider": "muse_image", "model": model, "live": True}
+    return {"provider": "unconfigured", "model": model, "live": False}
 
 
 def get_render_adapter() -> AIProvider:
-    """Pilih provider render. Logging tanpa membocorkan kunci."""
+    """Pilih provider render. Logging tanpa membocorkan kunci.
+
+    `GPU_RENDER_*` / `AI_RENDER_*` warisan Replicate SENGAJA diabaikan agar
+    kredensial mati tidak bisa membajak routing render.
+    """
     if getattr(settings, "ai_render_force_mock", False):
         logger.info("Provider render: mock dipaksa (AI_RENDER_FORCE_MOCK=true)")
         return MockRenderAdapter(forced_reason="forced_mock")
 
-    url = getattr(settings, "gpu_render_api_url", None)
-    key = getattr(settings, "gpu_render_api_key", None)
-    if url and key:
-        logger.info("Provider render: %s", _safe_host(url))
-        return ExternalHTTPRenderAdapter(url, key)
-    logger.info("Provider render: mock (GPU_RENDER_API_URL / GPU_RENDER_API_KEY belum dikonfigurasi)")
-    return MockRenderAdapter()
+    base_url = (getattr(settings, "meta_ai_base_url", "") or "").strip()
+    api_key = (getattr(settings, "model_api_key", "") or "").strip()
+    model = (
+        (getattr(settings, "meta_ai_render_model", "") or "").strip()
+        or (getattr(settings, "meta_ai_image_model", "") or "").strip()
+        or "muse-image-1.0"
+    )
+    if base_url and api_key:
+        logger.info("Provider render: muse_image (%s, model=%s)", _safe_host(base_url), model)
+        return MetaImageRenderAdapter(base_url, api_key, model)
+    logger.warning("Provider render: tidak terkonfigurasi (MODEL_API_KEY kosong)")
+    return UnconfiguredRenderAdapter()

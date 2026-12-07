@@ -5,10 +5,12 @@ import {
   apiGet,
   buildRenderFormData,
   enhancePrompt,
+  getRenderStatus,
   submitRenderJob,
 } from "@/lib/api";
 import { dataUrlToBlob, downloadUrl, type ExportMaps } from "@/lib/canvas-export";
 import MetallicButton from "@/components/ui/button-metallic";
+import { useLoadingWhile } from "@/lib/loading";
 
 export type RenderJob = {
   id: string;
@@ -79,12 +81,14 @@ export function AIRenderStudioPanel({
   /** Skala 0-100 integer, default 85 bila belum diatur. */
   const [strictPreservation, setStrictPreservation] = useState(85);
   const [modeBadge, setModeBadge] = useState<string | null>(null);
+  const [providerLive, setProviderLive] = useState<boolean | null>(null);
   const [zonesUsed, setZonesUsed] = useState<string[]>([]);
   const [referenceApplied, setReferenceApplied] = useState(Boolean(referenceId));
   const [spatialSummary, setSpatialSummary] = useState<Record<string, unknown> | null>(null);
 
   const [enhancing, setEnhancing] = useState(false);
   const [generating, setGenerating] = useState(false);
+  useLoadingWhile(generating, "Merender AI…");
   const [currentJob, setCurrentJob] = useState<RenderJob | null>(null);
   const [history, setHistory] = useState<RenderJob[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -103,12 +107,21 @@ export function AIRenderStudioPanel({
     };
   }, []);
 
-  // Load history on mount
+  // Load history + live provider status on mount
   useEffect(() => {
     setZonesUsed([]);
     setReferenceApplied(Boolean(referenceId));
     setSpatialSummary(null);
     loadHistory();
+    getRenderStatus()
+      .then((status) => {
+        setModeBadge(status.provider);
+        setProviderLive(status.live);
+      })
+      .catch(() => {
+        setModeBadge("mock");
+        setProviderLive(false);
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
@@ -143,7 +156,8 @@ export function AIRenderStudioPanel({
       // Isi ke field editor yang MUNGKIN DIUBAI pengguna (bukan read-only)
       setPromptEnhanced(res.prompt_enhanced);
       setNegativePrompt(res.negative_prompt);
-      setModeBadge(res.mode);
+      // Badge header milik provider RENDER (diambil saat mount); hasil
+      // enhance (live/mock enhancer) tidak boleh menimpanya.
       setZonesUsed(res.zones_used ?? []);
       setReferenceApplied(Boolean(res.reference_applied));
       setSpatialSummary(res.compiled_summary ?? null);
@@ -248,8 +262,24 @@ export function AIRenderStudioPanel({
       <div className="flex items-center justify-between border-b border-slate-800 pb-3">
         <div className="flex items-center gap-2">
           <span className="text-base font-bold text-sky-400">✨ AI Render Studio</span>
-          <span className="rounded bg-sky-500/10 px-2 py-0.5 text-xs font-semibold uppercase text-sky-300 border border-sky-500/20">
-            {modeBadge ? `${modeBadge.toUpperCase()} MODE` : "MOCK MODE"}
+          <span
+            className={`rounded px-2 py-0.5 text-xs font-semibold uppercase border ${
+              modeBadge === "muse_image"
+                ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
+                : modeBadge === "unconfigured"
+                  ? "bg-amber-500/10 text-amber-300 border-amber-500/20"
+                  : "bg-sky-500/10 text-sky-300 border-sky-500/20"
+            }`}
+          >
+            {modeBadge === "muse_image"
+              ? "MUSE IMAGE"
+              : modeBadge === "unconfigured"
+                ? "CONFIG NEEDED"
+                : modeBadge === "mock"
+                  ? "MOCK MODE"
+                  : providerLive === false
+                    ? "MOCK MODE"
+                    : "…"}
           </span>
         </div>
       </div>
@@ -442,11 +472,13 @@ export function AIRenderStudioPanel({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="flex flex-col gap-1">
               <span className="text-[11px] text-slate-400">Kanvas Composite (Before)</span>
-              {compositePreview ? (
+              {(compositePreview || currentJob?.composite_url) ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img
-                  src={compositePreview}
+                  src={compositePreview || currentJob?.composite_url || ""}
                   alt="Canvas Composite"
+                  loading="lazy"
+                  decoding="async"
                   className="rounded-lg border border-slate-700 bg-slate-900 object-contain w-full h-44"
                 />
               ) : (

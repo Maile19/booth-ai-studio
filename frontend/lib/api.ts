@@ -306,6 +306,17 @@ export async function apiGetReference(refId: string): Promise<Reference> {
   return apiGet<Reference>(`/references/${encodeURIComponent(refId)}`);
 }
 
+export type RenderProviderStatus = {
+  provider: "muse_image" | "mock" | "unconfigured";
+  model: string;
+  live: boolean;
+};
+
+/** Status provider render aktif (tanpa secret) untuk badge header studio. */
+export async function getRenderStatus(): Promise<RenderProviderStatus> {
+  return apiGet<RenderProviderStatus>("/ai/render-status");
+}
+
 export type RenderFormFields = {
   composite: Blob;
   protection_mask?: Blob | null;

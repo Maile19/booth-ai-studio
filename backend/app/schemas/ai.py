@@ -57,7 +57,7 @@ class RenderJobRead(BaseModel):
     status: str
     output_png_url: str | None = None
     error_message: str | None = None
-    # Transparansi provider (Tahap 4): "replicate" | "external-http" | "mock" | ""
+    # Transparansi provider: "muse_image" | "mock" | "unconfigured" | ""
     provider: str = ""
     # Alasan fallback ke mock bila provider eksternal gagal (kosong = tanpa fallback)
     fallback_reason: str | None = None
