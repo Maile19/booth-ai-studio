@@ -32,7 +32,9 @@ export const PLACEMENT_ZONE_LABELS: Record<PlacementZone, string> = {
   flexible: "Fleksibel",
 };
 
-export type MetaAiStatus = "generated" | "skipped_no_key" | "failed";
+export type MetaAiStatus = "generated" | "skipped_no_key" | "failed" | "partial";
+
+export type PreprocessMode = "empty" | "front" | "both";
 
 export type Project = {
   id: string;
@@ -64,13 +66,15 @@ export type ProjectDetail = Project & {
   meta_ai_warning: string | null;
 };
 
-/** Terapkan referensi + generate base kanvas kosong 2 tahap (tanpa timeout klien; backend 2×75 dtk). */
+/** Terapkan referensi + generate base kanvas (tanpa timeout klien; backend hingga 2×75 dtk). */
 export async function applyReference(
   projectId: string,
   referenceId: string,
+  mode: PreprocessMode = "both",
 ): Promise<ProjectDetail> {
   return apiPostJson<ProjectDetail>(`/projects/${projectId}/apply-reference`, {
     reference_id: referenceId,
+    mode,
   });
 }
 
