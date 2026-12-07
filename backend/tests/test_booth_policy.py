@@ -190,6 +190,7 @@ def test_booth_gate_accepts_booth_any_angle(monkeypatch):
     )
     result = asyncio.run(check_booth_only(_png_bytes()))
     assert result["is_exhibition_booth"] is True
+    assert result["gateway_unavailable"] is False
     assert result["rejection_reason"] is None
 
 
@@ -231,6 +232,7 @@ def test_booth_gate_rejects_house(monkeypatch):
     )
     result = asyncio.run(check_booth_only(_png_bytes()))
     assert result["is_exhibition_booth"] is False
+    assert result["gateway_unavailable"] is False
     assert "bukan booth pameran" in result["rejection_reason"]
 
 

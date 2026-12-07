@@ -7,9 +7,13 @@ satunya di `services/vision_gateway.py`, jadi respons 9Router berupa SSE, 400
 
 Gate booth (`check_booth_only`) adalah satu-satunya pintu validasi sebelum gambar
 masuk katalog: sudut kamera apa pun (depan, samping, tiga-perempat) diterima
-selama gambar benar-benar booth pameran exhibition/trade show. Gagal Vision
-bersifat fail-closed (menolak) agar non-booth tidak pernah bocor ke katalog
-saat gateway mati; unit test dapat mem-mock fungsi ini.
+selama gambar benar-benar booth pameran exhibition/trade show — termasuk booth
+KOSONG tanpa furnitur, booth basic/minimalis/shell-scheme, dan render 3D
+studio yang bersih. Hasil gate terpilah tegas: vonis model
+`is_exhibition_booth=false` = non-booth sejati (ditolak), sedangkan kegagalan
+gateway (timeout/5xx/tak-terparse/tak-terkonfigurasi) = `gateway_unavailable`
+(retryable, TIDAK dihitung sebagai non-booth); unit test dapat mem-mock
+fungsi ini.
 """
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ import base64
 import io
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -135,6 +140,7 @@ def _build_prompt(categories: list[ReferenceCategory]) -> str:
         "}\n"
         "Hanya sertakan slug yang benar-benar ada di taxonomy. "
         + _HARD_REJECTION_RULES + " " + _PASS_RULES + " "
+        + _ACCEPT_EMPTY_BASIC_RULES + " "
         "Jika gambar bukan booth/referensi yang valid — termasuk seluruh kelas "
         "non-booth di atas — isi is_valid_booth=false, is_exhibition_booth=false "
         "dan rejection_reason. Foto rumah/fasad/interior yang tampak seperti "
@@ -266,6 +272,9 @@ async def classify_reference(ref_id: str, db) -> dict[str, Any] | None:
 
 # Marker penolakan di error_log agar job runner & frontend bisa menghitungnya.
 NON_BOOTH_LOG_PREFIX = "[non_booth]"
+# Marker gangguan gateway (retryable); SENGAJA berbeda agar tidak mencemari
+# counter non-booth.
+GATEWAY_UNAVAILABLE_LOG_PREFIX = "[gateway_unavailable]"
 
 
 class NonBoothError(ValueError):
@@ -274,6 +283,24 @@ class NonBoothError(ValueError):
     def __init__(self, viewpoint: dict[str, Any]):
         self.viewpoint = viewpoint
         super().__init__(str(viewpoint.get("rejection_reason") or "Bukan booth pameran"))
+
+
+class GatewayUnavailableError(ValueError):
+    """Verifikasi booth tak dapat berjalan karena gateway Vision gagal.
+
+    Berbeda dari `NonBoothError`: gambar BELUM dinilai (bukan vonis
+    non-booth), sehingga pemanggil boleh menunda (pending) atau mencatat
+    `failed` retryable — tidak pernah `rejected_non_booth`.
+    """
+
+    def __init__(self, viewpoint: dict[str, Any]):
+        self.viewpoint = viewpoint
+        super().__init__(
+            str(
+                viewpoint.get("rejection_reason")
+                or "Layanan verifikasi Vision tidak terjangkau"
+            )
+        )
 
 
 def _clamp_confidence(raw: Any) -> float:
@@ -311,6 +338,19 @@ _PASS_RULES = (
     "expo, atau latar hall konvensi/atrium mal)."
 )
 
+# Aturan TERIMA eksplisit agar booth kosong/basic/render tidak ditolak keliru.
+# Kekosongan isi, kesederhanaan struktur, atau latar studio BUKAN alasan tolak.
+_ACCEPT_EMPTY_BASIC_RULES = (
+    "ATURAN TERIMA TAMBAHAN — tetap tetapkan is_exhibition_booth=true untuk: "
+    "(1) booth pameran KOSONG/tanpa furnitur: lantai/karpet bersih, dinding/"
+    "backdrop polos, tanpa meja, kursi, counter, produk, orang, logo, atau teks; "
+    "(2) booth BASIC/minimalis/shell-scheme modular: kotak partisi sederhana "
+    "(2-dinding corner atau 3-dinding inline), backdrop + platform/karpet "
+    "sederhana, fascia polos atau pencahayaan minim tanpa truss/dekorasi berat; "
+    "(3) render arsitektur 3D booth yang bersih atau potongan studio di atas "
+    "latar putih/abu-abu/netral polos, walau hall pameran tidak terlihat."
+)
+
 
 def _build_booth_prompt() -> str:
     return (
@@ -325,6 +365,7 @@ def _build_booth_prompt() -> str:
         "}\n"
         "is_exhibition_booth hanya true bila syarat lolos booth terpenuhi. "
         + _HARD_REJECTION_RULES + " " + _PASS_RULES + " "
+        + _ACCEPT_EMPTY_BASIC_RULES + " "
         + "booth_confidence adalah angka 0.0-1.0 untuk keyakinan penilaian."
     )
 
@@ -332,15 +373,19 @@ def _build_booth_prompt() -> str:
 async def check_booth_only(image_bytes: bytes | None) -> dict[str, Any]:
     """Gate booth pameran: lolos bila `is_exhibition_booth` true (sudut bebas).
 
-    Fail-closed: gateway tidak terkonfigurasi / timeout / respons tidak
-    terparse menghasilkan penolakan (booth false) dengan alasan yang dapat
-    diulang, bukan melolos diam-diam. Unit test mem-mock fungsi ini.
+    Tiga hasil terpilah tegas (kunci `gateway_unavailable`):
+      * vonis model true  -> PASS (`gateway_unavailable=False`);
+      * vonis model false -> non-booth sejati (`gateway_unavailable=False`);
+      * gateway gagal (tak-terkonfigurasi/timeout/5xx/tak-terparse) ->
+        `gateway_unavailable=True` (retryable; BUKAN vonis non-booth).
+    Unit test mem-mock fungsi ini.
     """
     unavailable = {
         "is_exhibition_booth": False,
         "booth_confidence": 0.0,
+        "gateway_unavailable": True,
         "rejection_reason": (
-            "Ditolak: verifikasi booth tidak tersedia "
+            "Layanan verifikasi Vision sedang tidak terjangkau "
             "(gateway Vision gagal). Silakan coba lagi."
         ),
     }
@@ -349,7 +394,7 @@ async def check_booth_only(image_bytes: bytes | None) -> dict[str, Any]:
 
     config = resolve_vision_config()
     if config is None:
-        logger.warning("vision gateway tidak dikonfigurasi; gate booth menolak (fail-closed)")
+        logger.warning("vision gateway tidak dikonfigurasi; gate booth tak dapat menilai")
         return unavailable
     api_url, api_key, model, timeout = config
 
@@ -357,6 +402,7 @@ async def check_booth_only(image_bytes: bytes | None) -> dict[str, Any]:
         {"type": "text", "text": _build_booth_prompt()},
         {"type": "image_url", "image_url": {"url": _data_uri(image_bytes)}},
     ]
+    started = time.perf_counter()
     try:
         raw = await post_chat_completion(
             api_url=api_url,
@@ -366,29 +412,44 @@ async def check_booth_only(image_bytes: bytes | None) -> dict[str, Any]:
             max_tokens=400,
             timeout=timeout,
         )
-    except Exception:  # noqa: BLE001 - kegagalan jaringan = tolak fail-closed
-        logger.exception("gate booth gagal memanggil gateway Vision")
+    except Exception:  # noqa: BLE001 - kegagalan jaringan = tak-dapat-menilai
+        logger.exception(
+            "gate booth gagal memanggil gateway Vision (%.1fs)",
+            time.perf_counter() - started,
+        )
         return unavailable
+    latency_s = time.perf_counter() - started
     data = _extract_json(raw)
     if data is None:
-        logger.warning("gate booth: respons gateway tidak valid JSON — menolak (fail-closed)")
+        logger.warning(
+            "gate booth: respons gateway tidak valid JSON — tak-dapat-menilai (%.1fs)",
+            latency_s,
+        )
         return unavailable
 
     booth_confidence = _clamp_confidence(data.get("booth_confidence"))
     is_booth = data.get("is_exhibition_booth") is True
     if not is_booth:
         logger.info(
-            "gate booth menolak (is_exhibition_booth=false, %.2f): %s",
+            "gate booth menolak (is_exhibition_booth=false, %.2f, %.1fs): %s",
             booth_confidence,
+            latency_s,
             str(data.get("rejection_reason") or "")[:200],
         )
         return {
             "is_exhibition_booth": False,
             "booth_confidence": booth_confidence,
+            "gateway_unavailable": False,
             "rejection_reason": _booth_rejection_reason(booth_confidence),
         }
+    logger.info(
+        "gate booth lolos (is_exhibition_booth=true, %.2f, %.1fs)",
+        booth_confidence,
+        latency_s,
+    )
     return {
         "is_exhibition_booth": True,
         "booth_confidence": booth_confidence,
+        "gateway_unavailable": False,
         "rejection_reason": None,
     }

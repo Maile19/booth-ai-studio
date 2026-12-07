@@ -90,6 +90,7 @@ type HarvestJob = {
   pending_count: number;
   rejected_count?: number;
   rejected_non_booth?: number;
+  gateway_unavailable?: number;
   duplicate_count?: number;
   failed_count?: number;
   created_at?: string | null;
@@ -99,7 +100,7 @@ type HarvestJob = {
 
 type UploadResultItem = {
   filename: string;
-  status: "created" | "duplicate" | "rejected_non_booth" | "failed";
+  status: "created" | "duplicate" | "rejected_non_booth" | "pending_unverified" | "failed";
   reason?: string;
   id?: string;
 };
@@ -1474,7 +1475,9 @@ function HarvestControlDeck({
                   className={`font-bold ${
                     item.status === "created" || item.status === "duplicate"
                       ? "text-emerald-200"
-                      : "text-rose-200"
+                      : item.status === "pending_unverified"
+                        ? "text-amber-200"
+                        : "text-rose-200"
                   }`}
                 >
                   <span>{item.filename}</span>
@@ -1486,7 +1489,9 @@ function HarvestControlDeck({
                         ? "Duplikat"
                         : item.status === "rejected_non_booth"
                           ? "Ditolak (bukan booth pameran)"
-                          : "Gagal"}
+                          : item.status === "pending_unverified"
+                            ? "Pending — Vision tak terjangkau, perlu tinjauan"
+                            : "Gagal"}
                   </span>
                 </span>
                 {item.reason && (
@@ -1646,6 +1651,7 @@ function JobCard({ job }: { job: HarvestJob }) {
     ["pending", "pend", job.pending_count ?? 0],
     ["rejected", "rej", job.rejected_count ?? 0],
     ["non-booth", "non-booth", job.rejected_non_booth ?? 0],
+    ["gw-unavail", "gw-unavail", job.gateway_unavailable ?? 0],
     ["duplicate", "dup", job.duplicate_count ?? 0],
     ["failed", "fail", job.failed_count ?? 0],
   ];

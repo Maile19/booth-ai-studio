@@ -167,28 +167,44 @@ async def _store_reference(
     auto_classify: bool = True,
     style_hint: str | None = None,
     apply_quality_threshold: bool = False,
+    pending_on_gateway_outage: bool = False,
     on_candidate: CandidateCallback | None = None,
 ) -> CandidateResult:
     """Validasi/optimasi gambar, gate booth, duplikat, insert, klasifikasi.
 
     Mengembalikan dict:
-      {"kind": "created"|"duplicate", "id": ..., "status": ...}
-    Melempar `NonBoothError` bila gate menolak (baris tidak pernah
-    di-insert, file dibersihkan) atau exception validasi gambar.
+      {"kind": "created"|"duplicate"|"pending_unverified", "id": ..., "status": ...}
+    Melempar `NonBoothError` bila gate memvonis non-booth, atau
+    `GatewayUnavailableError` bila gateway gagal dan
+    `pending_on_gateway_outage=False` (baris tidak pernah di-insert, file
+    dibersihkan); atau exception validasi gambar.
     Sudut kamera apa pun diterima; hanya non-booth yang ditolak.
     """
     meta = process_reference_image(data, filename)
 
     # Gate booth pameran (satu-satunya gate; sudut kamera bebas).
     from app.services.reference_classifier import (
+        GatewayUnavailableError,
         NonBoothError,
         check_booth_only,
     )
 
     viewpoint = await check_booth_only(data)
+    unverified_warning: str | None = None
     if not viewpoint.get("is_exhibition_booth"):
-        await _cleanup_rejected_media(meta)
-        raise NonBoothError(viewpoint)
+        if viewpoint.get("gateway_unavailable") and pending_on_gateway_outage:
+            # Toleransi upload manual: gateway mati BUKAN vonis non-booth —
+            # simpan sebagai pending untuk tinjauan admin (file dipertahankan).
+            unverified_warning = (
+                "Layanan verifikasi Vision sedang tidak terjangkau — "
+                "gambar disimpan sebagai pending untuk tinjauan admin"
+            )
+            logger.warning("gate booth tak-dapat-menilai; simpan pending %s", filename)
+        else:
+            await _cleanup_rejected_media(meta)
+            if viewpoint.get("gateway_unavailable"):
+                raise GatewayUnavailableError(viewpoint)
+            raise NonBoothError(viewpoint)
 
     image_url = meta["local_image_url"]
     thumbnail_url = meta.get("thumbnail_url") or image_url
@@ -221,7 +237,8 @@ async def _store_reference(
                 color_palette="[]",
                 resolution=resolution,
                 caption_text=caption or source_url or filename,
-                status="approved" if auto_approve else "pending",
+                # Jalur tak-terverifikasi (gateway mati) SELALU pending.
+                status="pending" if unverified_warning is not None else ("approved" if auto_approve else "pending"),
                 used_for_training=False,
                 phash=meta.get("phash"),
                 source_domain=domain,
@@ -235,7 +252,8 @@ async def _store_reference(
             await db.commit()
             await db.refresh(ref)
 
-            if auto_classify:
+            # Klasifikasi Vision dilewati saat gateway mati (pasti gagal juga).
+            if auto_classify and unverified_warning is None:
                 try:
                     # Import defer: menghindari siklus modul saat startup.
                     from app.services.reference_classifier import classify_reference
@@ -257,11 +275,19 @@ async def _store_reference(
                 except Exception:  # noqa: BLE001 - klasifikasi tidak boleh gagal total
                     logger.exception("classify pasca-simpan gagal untuk %s", ref.id)
 
-            result = {
-                "kind": "created",
-                "id": ref.id,
-                "status": ref.status,
-            }
+            if unverified_warning is not None:
+                result = {
+                    "kind": "pending_unverified",
+                    "id": ref.id,
+                    "status": ref.status,
+                    "warning": unverified_warning,
+                }
+            else:
+                result = {
+                    "kind": "created",
+                    "id": ref.id,
+                    "status": ref.status,
+                }
 
     if on_candidate is not None:
         try:
@@ -293,7 +319,9 @@ async def harvest_by_keyword(
     pemrosesannya dibersihkan.
     """
     from app.services.reference_classifier import (
+        GATEWAY_UNAVAILABLE_LOG_PREFIX,
         NON_BOOTH_LOG_PREFIX,
+        GatewayUnavailableError,
         NonBoothError,
     )
 
@@ -355,6 +383,16 @@ async def harvest_by_keyword(
             if result["kind"] == "created":
                 created += 1
                 results.append(str(result["id"]))
+        except GatewayUnavailableError as exc:
+            # Gangguan gateway = failed retryable; JANGAN cemari counter non-booth.
+            logger.info("harvest tertunda (gateway Vision gagal) untuk %s: %s", img_url, exc)
+            if on_candidate is not None:
+                await on_candidate(
+                    {
+                        "kind": "failed",
+                        "error": f"{GATEWAY_UNAVAILABLE_LOG_PREFIX} {exc}"[:500],
+                    }
+                )
         except NonBoothError as exc:
             logger.info("harvest ditolak gate booth untuk %s: %s", img_url, exc)
             if on_candidate is not None:
@@ -381,7 +419,9 @@ async def ingest_url(
 ) -> CandidateResult:
     """Unduh satu URL, gate booth, proses, klasifikasi, simpan."""
     from app.services.reference_classifier import (
+        GATEWAY_UNAVAILABLE_LOG_PREFIX,
         NON_BOOTH_LOG_PREFIX,
+        GatewayUnavailableError,
         NonBoothError,
     )
 
@@ -403,9 +443,21 @@ async def ingest_url(
             auto_classify=auto_classify,
             on_candidate=on_candidate,
         )
+    except GatewayUnavailableError as exc:
+        logger.info("ingest URL tertunda (gateway Vision gagal) %s: %s", url, exc)
+        result: CandidateResult = {
+            "kind": "failed",
+            "error": f"{GATEWAY_UNAVAILABLE_LOG_PREFIX} {exc}"[:500],
+        }
+        if on_candidate is not None:
+            try:
+                await on_candidate(result)
+            except Exception:  # noqa: BLE001
+                logger.exception("gagal callback kandidat URL %s", url)
+        return result
     except NonBoothError as exc:
         logger.info("ingest URL ditolak gate booth %s: %s", url, exc)
-        result: CandidateResult = {
+        result = {
             "kind": "rejected_non_booth",
             "error": f"{NON_BOOTH_LOG_PREFIX} {exc}"[:500],
         }
@@ -436,7 +488,10 @@ async def store_uploaded_image(
     """Jalur upload multipart: proses + klasifikasi tanpa jalur HTTP.
 
     Otomatis memakai ambil kualitas (6/10): auto-approve tidak akan langsung
-    memublikasikan gambar bermutasi/rendah kualitas.
+    memublikasikan gambar bermutasi/rendah kualitas. Toleransi gangguan
+    gateway: bila Vision tak terjangkau, gambar disimpan `pending_unverified`
+    untuk tinjauan admin (BUKAN ditolak) — hanya vonis model non-booth yang
+    melempar `NonBoothError`.
     """
     return await _store_reference(
         data=data,
@@ -446,4 +501,5 @@ async def store_uploaded_image(
         auto_approve=auto_approve,
         auto_classify=auto_classify,
         apply_quality_threshold=True,
+        pending_on_gateway_outage=True,
     )

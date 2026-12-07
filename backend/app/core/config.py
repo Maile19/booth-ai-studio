@@ -108,7 +108,10 @@ class Settings(BaseSettings):
     vision_gateway_url: str = "http://127.0.0.1:8080/v1/chat/completions"
     vision_gateway_api_key: str | None = None
     vision_gateway_model: str = "geminis"
-    vision_timeout_seconds: float = 8.0
+    # Timeout per upaya Vision (detik, override via env VISION_TIMEOUT_SECONDS).
+    # 20s memberi ruang untuk data-URI gambar + model 9Router yang dingin;
+    # retry transien (1x) ditangani di vision_gateway agar total tetap bounded.
+    vision_timeout_seconds: float = 20.0
 
     bg_removal_server_enabled: bool = False
     bg_removal_api_url: str | None = None

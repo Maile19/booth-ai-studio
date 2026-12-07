@@ -139,6 +139,7 @@ def test_check_booth_only_matrix(monkeypatch, is_booth):
     _mock_gateway(monkeypatch, raw)
     result = asyncio.run(check_booth_only(_png_bytes()))
     assert result["is_exhibition_booth"] is is_booth
+    assert result["gateway_unavailable"] is False  # vonis model eksplisit
     assert "camera_angle" not in result
     assert "is_front_view" not in result
     if is_booth:
@@ -152,17 +153,22 @@ def test_check_booth_only_fail_closed_on_gateway_failure(monkeypatch):
     _mock_gateway(monkeypatch, None)
     result = asyncio.run(check_booth_only(_png_bytes()))
     assert result["is_exhibition_booth"] is False
+    assert result["gateway_unavailable"] is True
     assert result["rejection_reason"]
 
 
 def test_check_booth_only_fail_closed_on_invalid_json(monkeypatch):
     _mock_gateway(monkeypatch, "bukan json sama sekali")
-    assert asyncio.run(check_booth_only(_png_bytes()))["is_exhibition_booth"] is False
+    result = asyncio.run(check_booth_only(_png_bytes()))
+    assert result["is_exhibition_booth"] is False
+    assert result["gateway_unavailable"] is True
 
 
 def test_check_booth_only_fail_closed_without_bytes(monkeypatch):
     _mock_gateway(monkeypatch, json.dumps({"is_exhibition_booth": True}))
-    assert asyncio.run(check_booth_only(None))["is_exhibition_booth"] is False
+    result = asyncio.run(check_booth_only(None))
+    assert result["is_exhibition_booth"] is False
+    assert result["gateway_unavailable"] is True
 
 
 # --------------------------------------------------------------------------- #
@@ -292,6 +298,37 @@ def test_upload_all_non_booth_returns_422_with_reason(client, admin_headers, mon
     )
     assert response.status_code == 422, response.text
     assert "bukan booth pameran" in response.text
+
+
+def test_upload_gateway_outage_returns_201_pending_unverified(client, admin_headers, monkeypatch, db_path):
+    """Rute upload saat gateway mati: 201 + status pending_unverified + warning."""
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
+    response = client.post(
+        "/api/admin/references/upload",
+        data={"auto_approve": "true"},
+        files={"file": ("booth-unverified.png", _png_bytes((120, 40, 200), variant=0), "image/png")},
+        headers=admin_headers,
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    created_id = body.get("id")
+    try:
+        assert body["status"] == "pending"
+        results = {item["filename"]: item for item in body["upload_results"]}
+        item = results["booth-unverified.png"]
+        assert item["status"] == "pending_unverified"
+        assert "tidak terjangkau" in item["reason"]
+    finally:
+        if created_id:
+            engine = create_engine(f"sqlite:///{db_path}", future=True)
+            try:
+                with Session(engine) as session:
+                    row = session.get(CuratedReference, created_id)
+                    if row is not None:
+                        session.delete(row)
+                        session.commit()
+            finally:
+                engine.dispose()
 
 
 # --------------------------------------------------------------------------- #
@@ -434,3 +471,303 @@ def test_harvest_keywords_scans_past_rejections_via_callback(db_path, monkeypatc
                 session.commit()
         finally:
             engine.dispose()
+
+
+# --------------------------------------------------------------------------- #
+# Prompt: aturan TERIMA booth kosong/basic/render + blokir non-booth sejati    #
+# --------------------------------------------------------------------------- #
+
+
+def test_booth_prompt_accepts_empty_basic_and_renders():
+    """Kedua prompt memuat aturan TERIMA eksplisit (kosong/basic/render 3D)."""
+    from app.services.reference_classifier import _build_booth_prompt, _build_prompt
+
+    gate_prompt = _build_booth_prompt()
+    for marker in (
+        "KOSONG/tanpa furnitur",
+        "BASIC/minimalis/shell-scheme",
+        "render arsitektur 3D",
+        "latar putih/abu-abu/netral",
+        "tanpa meja, kursi, counter",
+    ):
+        assert marker in gate_prompt
+    classifier_prompt = _build_prompt([])
+    for marker in ("KOSONG/tanpa furnitur", "shell-scheme", "render arsitektur 3D"):
+        assert marker in classifier_prompt
+
+
+def test_booth_prompt_still_blocks_true_non_booths():
+    """Aturan tolak keras tetap utuh: rumah/fasad/interior permanen/kafe."""
+    from app.services.reference_classifier import _build_booth_prompt
+
+    prompt = _build_booth_prompt()
+    for marker in (
+        "rumah tinggal",
+        "fasad gedung permanen",
+        "interior ruangan permanen",
+        "restoran",
+        "phone/diner/toll",
+    ):
+        assert marker in prompt
+
+
+# --------------------------------------------------------------------------- #
+# Vision gateway: tepat 1x retry transien, tanpa retry 4xx                    #
+# --------------------------------------------------------------------------- #
+
+
+def _run_gateway(script, monkeypatch):
+    """Jalankan post_chat_completion dengan HTTP terskrip; kembalikan (hasil, posts, sleeps)."""
+    import httpx as httpx_mod
+
+    import app.services.vision_gateway as gateway
+
+    posts: list[dict] = []
+    sleeps: list[float] = []
+
+    class _FakeResp:
+        def __init__(self, status: int, payload):
+            self.status_code = status
+            self._payload = payload
+            self.text = payload if isinstance(payload, str) else json.dumps(payload)
+            self.headers = {"content-type": "application/json"}
+            self.content = self.text.encode()
+
+        def json(self):
+            if isinstance(self._payload, str):
+                raise ValueError("bukan JSON")
+            return self._payload
+
+    script_iter = iter(script)
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, headers=None, json=None):
+            posts.append(json or {})
+            action = next(script_iter)
+            if action[0] == "raise":
+                raise action[1]
+            return _FakeResp(action[1], action[2])
+
+    async def _no_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr(gateway.httpx, "AsyncClient", _FakeClient)
+    monkeypatch.setattr(gateway.asyncio, "sleep", _no_sleep)
+    result = asyncio.run(
+        gateway.post_chat_completion(
+            api_url="http://gateway/v1",
+            api_key=None,
+            model="m",
+            messages=[{"role": "user", "content": "hi"}],
+            max_tokens=10,
+            timeout=1.0,
+        )
+    )
+    return result, posts, sleeps
+
+
+def _ok_choices(text: str = "OK") -> dict:
+    return {"choices": [{"message": {"content": text}}]}
+
+
+def test_gateway_retries_once_on_503_then_succeeds(monkeypatch):
+    result, posts, sleeps = _run_gateway(
+        [("status", 503, "overload"), ("status", 200, _ok_choices())], monkeypatch
+    )
+    assert result == "OK"
+    assert len(posts) == 2
+    assert sleeps == [1.0]
+
+
+def test_gateway_retries_once_on_read_timeout_then_succeeds(monkeypatch):
+    import httpx as httpx_mod
+
+    result, posts, sleeps = _run_gateway(
+        [
+            ("raise", httpx_mod.ReadTimeout("tutup", request=None)),
+            ("status", 200, _ok_choices()),
+        ],
+        monkeypatch,
+    )
+    assert result == "OK"
+    assert len(posts) == 2
+    assert sleeps == [1.0]
+
+
+def test_gateway_no_retry_on_400_or_401(monkeypatch):
+    for status in (400, 401):
+        result, posts, sleeps = _run_gateway([("status", status, "tidak sah")], monkeypatch)
+        assert result is None
+        assert len(posts) == 1
+        assert sleeps == []
+
+
+def test_gateway_gives_up_after_second_503(monkeypatch):
+    result, posts, sleeps = _run_gateway(
+        [("status", 503, "a"), ("status", 503, "b")], monkeypatch
+    )
+    assert result is None
+    assert len(posts) == 2
+    assert sleeps == [1.0]
+
+
+def test_vision_timeout_default_is_20s():
+    from app.core.config import Settings
+
+    assert Settings.model_fields["vision_timeout_seconds"].default == 20.0
+
+
+# --------------------------------------------------------------------------- #
+# Toleransi gangguan: upload pending, harvest/URL failed (bukan non-booth)     #
+# --------------------------------------------------------------------------- #
+
+
+def _unavailable_gate():
+    async def _gate(image_bytes: bytes | None) -> dict:
+        return {
+            "is_exhibition_booth": False,
+            "booth_confidence": 0.0,
+            "gateway_unavailable": True,
+            "rejection_reason": "Layanan verifikasi Vision sedang tidak terjangkau.",
+        }
+
+    return _gate
+
+
+def test_upload_gateway_outage_persists_pending_unverified(db_path, monkeypatch):
+    """Upload saat gateway mati: disimpan pending + warning, BUKAN ditolak."""
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
+    suffix = uuid.uuid4().hex[:8]
+    result = asyncio.run(
+        reference_harvester.store_uploaded_image(
+            _png_bytes((10, 200, 120), variant=1),
+            f"outage-{suffix}.png",
+            auto_approve=True,
+            auto_classify=True,  # dilewati otomatis saat gateway mati
+        )
+    )
+    assert result["kind"] == "pending_unverified"
+    assert result["status"] == "pending"
+    assert "tidak terjangkau" in result["warning"]
+    engine = create_engine(f"sqlite:///{db_path}", future=True)
+    try:
+        with Session(engine) as session:
+            row = session.scalars(
+                select(CuratedReference).where(CuratedReference.id == result["id"])
+            ).one()
+            assert row.status == "pending"
+            image_url, thumb_url = row.image_url, row.thumbnail_url
+            session.delete(row)
+            session.commit()
+    finally:
+        engine.dispose()
+    storage_root = Path(settings.storage_local_root).resolve()
+    for url in (image_url, thumb_url):
+        target = storage_root / url[len("/media/") :]
+        assert target.is_file()
+        target.unlink()
+
+
+def test_harvest_gateway_outage_records_failed_not_non_booth(monkeypatch):
+    """Harvest saat gateway mati: kind failed + marker outage, counter non-booth bersih."""
+    from app.services.reference_classifier import GATEWAY_UNAVAILABLE_LOG_PREFIX
+
+    monkeypatch.setattr(
+        reference_harvester,
+        "_search_images",
+        lambda keyword, count: [{"image": "https://example.com/booth.jpg", "title": "nice expo booth"}],
+    )
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
+
+    class _FakeResp:
+        def __init__(self, content: bytes):
+            self.content = content
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url):
+            return _FakeResp(_png_bytes((60, 60, 200), variant=0))
+
+    monkeypatch.setattr(reference_harvester.httpx, "AsyncClient", _FakeClient)
+    events: list[dict] = []
+
+    async def _callback(result: dict) -> None:
+        events.append(result)
+
+    created = asyncio.run(
+        reference_harvester.harvest_by_keyword(
+            "expo booth",
+            1,
+            auto_approve=True,
+            auto_classify=False,
+            on_candidate=_callback,
+        )
+    )
+    assert created == []
+    assert len(events) == 1
+    assert events[0]["kind"] == "failed"
+    assert GATEWAY_UNAVAILABLE_LOG_PREFIX in events[0]["error"]
+    assert NON_BOOTH_LOG_PREFIX not in events[0]["error"]
+
+
+def test_ingest_url_gateway_outage_returns_failed_with_marker(monkeypatch):
+    """Ingest URL saat gateway mati: kind failed + marker outage."""
+    import app.services.reference_harvester as harvester
+    from app.services.reference_classifier import GATEWAY_UNAVAILABLE_LOG_PREFIX
+
+    monkeypatch.setattr(reference_classifier, "check_booth_only", _unavailable_gate())
+
+    async def _safe_true(url: str) -> bool:
+        return True
+
+    class _FakeResp:
+        content = _png_bytes((200, 200, 40), variant=2)
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url):
+            return _FakeResp()
+
+    monkeypatch.setattr(harvester.httpx, "AsyncClient", _FakeClient)
+    monkeypatch.setattr(harvester, "is_safe_url", _safe_true)
+    result = asyncio.run(
+        reference_harvester.ingest_url(
+            "https://example.com/booth.png",
+            auto_approve=True,
+            auto_classify=False,
+        )
+    )
+    assert result["kind"] == "failed"
+    assert GATEWAY_UNAVAILABLE_LOG_PREFIX in result["error"]
+    assert NON_BOOTH_LOG_PREFIX not in result["error"]

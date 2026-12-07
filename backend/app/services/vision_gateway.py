@@ -17,6 +17,7 @@ Aturan keamanan:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -134,6 +135,18 @@ def _extract_content(body: dict[str, Any]) -> str | None:
     return None
 
 
+# Status HTTP transien yang layak 1x retry (gateway/proxy sementara gagal).
+_TRANSIENT_HTTP_STATUSES = frozenset({502, 503, 504})
+# Jeda antar upaya retry transien (detik); tepat 1 retry agar total bounded.
+_RETRY_BACKOFF_SECONDS = 1.0
+_MAX_ATTEMPTS = 2
+
+
+def _is_transient_error(exc: BaseException) -> bool:
+    """True hanya untuk timeout baca/sambung (ConnectTimeout ⊂ TimeoutException)."""
+    return isinstance(exc, httpx.TimeoutException)
+
+
 async def post_chat_completion(
     *,
     api_url: str,
@@ -141,9 +154,14 @@ async def post_chat_completion(
     model: str,
     messages: list[dict[str, Any]],
     max_tokens: int = 400,
-    timeout: float = 8.0,
+    timeout: float = 20.0,
 ) -> str | None:
-    """POST chat completion dan kembalikan isi teks, atau None bila gagal."""
+    """POST chat completion dan kembalikan isi teks, atau None bila gagal.
+
+    Tepat 1x retry (backoff 1.0s) HANYA untuk kegagalan transien: timeout
+    baca/sambung dan HTTP 502/503/504. HTTP 400/401/403 dan error lain TIDAK
+    di-retry. Secret tidak pernah dilog (hanya host yang dicatat).
+    """
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -157,7 +175,7 @@ async def post_chat_completion(
     else:
         endpoint += "/v1/chat/completions"
 
-    payload: dict[str, Any] = {
+    base_payload: dict[str, Any] = {
         "model": model,
         "temperature": 0,
         "max_tokens": max_tokens,
@@ -167,45 +185,92 @@ async def post_chat_completion(
     # json_object hanya dikirim bila gateway mendukung; sebagian gateway
     # (khususnya proxy kompatibilitas) menolak field ini. Kita kirim, dan bila
     # HTTP 400 menyebut response_format, ulang tanpa field tersebut.
-    payload["response_format"] = {"type": "json_object"}
+    base_payload["response_format"] = {"type": "json_object"}
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(timeout)) as client:
-            resp = await client.post(endpoint, headers=headers, json=payload)
-            if resp.status_code == 400 and "response_format" in resp.text:
-                payload.pop("response_format", None)
-                resp = await client.post(endpoint, headers=headers, json=payload)
-            if resp.status_code != 200:
-                logger.warning(
-                    "vision gateway HTTP %s (%s) — turun ke fallback",
-                    resp.status_code,
-                    _safe_host(api_url),
-                )
-                return None
-            body = resp.json() if _looks_like_json(resp) else None
-            if body is None:
-                # 9Router sering mengembalikan SSE meski stream=False.
-                content = _parse_sse(resp.text)
-                if content:
-                    return content
-                logger.warning("vision gateway respons bukan JSON/SSE — turun ke fallback")
-                return None
-    except (httpx.TimeoutException, httpx.HTTPError, ValueError) as exc:
-        logger.warning(
-            "vision gateway gagal (%s: %s) — turun ke fallback",
-            type(exc).__name__,
-            _safe_host(api_url),
-        )
-        return None
+            for attempt in range(1, _MAX_ATTEMPTS + 1):
+                payload = dict(base_payload)
+                try:
+                    resp = await client.post(endpoint, headers=headers, json=payload)
+                except Exception as exc:  # noqa: BLE001 - klasifikasi di bawah
+                    if _is_transient_error(exc) and attempt < _MAX_ATTEMPTS:
+                        logger.warning(
+                            "vision gateway %s (%s) — retry %d/%d dalam %.0fs",
+                            type(exc).__name__,
+                            _safe_host(api_url),
+                            attempt + 1,
+                            _MAX_ATTEMPTS,
+                            _RETRY_BACKOFF_SECONDS,
+                        )
+                        await asyncio.sleep(_RETRY_BACKOFF_SECONDS)
+                        continue
+                    if isinstance(exc, (httpx.TimeoutException, httpx.HTTPError, ValueError)):
+                        logger.warning(
+                            "vision gateway gagal (%s: %s) — turun ke fallback",
+                            type(exc).__name__,
+                            _safe_host(api_url),
+                        )
+                        return None
+                    logger.exception("vision gateway error tak terduga — turun ke fallback")
+                    return None
+                if resp.status_code == 400 and "response_format" in resp.text:
+                    payload.pop("response_format", None)
+                    try:
+                        resp = await client.post(endpoint, headers=headers, json=payload)
+                    except Exception as exc:  # noqa: BLE001 - sama: transien boleh retry
+                        if _is_transient_error(exc) and attempt < _MAX_ATTEMPTS:
+                            logger.warning(
+                                "vision gateway %s (%s) — retry %d/%d dalam %.0fs",
+                                type(exc).__name__,
+                                _safe_host(api_url),
+                                attempt + 1,
+                                _MAX_ATTEMPTS,
+                                _RETRY_BACKOFF_SECONDS,
+                            )
+                            await asyncio.sleep(_RETRY_BACKOFF_SECONDS)
+                            continue
+                        logger.warning(
+                            "vision gateway gagal (%s: %s) — turun ke fallback",
+                            type(exc).__name__,
+                            _safe_host(api_url),
+                        )
+                        return None
+                if resp.status_code in _TRANSIENT_HTTP_STATUSES and attempt < _MAX_ATTEMPTS:
+                    logger.warning(
+                        "vision gateway HTTP %s (%s) — retry %d/%d dalam %.0fs",
+                        resp.status_code,
+                        _safe_host(api_url),
+                        attempt + 1,
+                        _MAX_ATTEMPTS,
+                        _RETRY_BACKOFF_SECONDS,
+                    )
+                    await asyncio.sleep(_RETRY_BACKOFF_SECONDS)
+                    continue
+                if resp.status_code != 200:
+                    logger.warning(
+                        "vision gateway HTTP %s (%s) — turun ke fallback",
+                        resp.status_code,
+                        _safe_host(api_url),
+                    )
+                    return None
+                body = resp.json() if _looks_like_json(resp) else None
+                if body is None:
+                    # 9Router sering mengembalikan SSE meski stream=False.
+                    content = _parse_sse(resp.text)
+                    if content:
+                        return content
+                    logger.warning("vision gateway respons bukan JSON/SSE — turun ke fallback")
+                    return None
+                content = _extract_content(body if isinstance(body, dict) else {})
+                if not content:
+                    logger.warning("vision gateway respons tanpa content — turun ke fallback")
+                    return None
+                return content
     except Exception:  # noqa: BLE001 - classifier TIDAK BOLEH gagal total
         logger.exception("vision gateway error tak terduga — turun ke fallback")
         return None
-
-    content = _extract_content(body if isinstance(body, dict) else {})
-    if not content:
-        logger.warning("vision gateway respons tanpa content — turun ke fallback")
-        return None
-    return content
+    return None
 
 
 def _safe_host(url: str) -> str:
