@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { PreprocessModal } from "@/components/PreprocessModal";
+import MetallicButton from "@/components/ui/button-metallic";
+import { BorderBeam } from "@/components/ui/border-beam";
 import type { ReferenceItem } from "@/components/ReferenceSelectorModal";
 import { HARVEST_KEYWORD_CATEGORIES } from "@/lib/harvesterKeywords";
 import { apiGet, type Project } from "@/lib/api";
@@ -142,24 +144,26 @@ export function DiscoveryPortal({ projects }: DiscoveryPortalProps) {
 
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-3">
         <div className="flex flex-col gap-2 sm:flex-row">
-          <div className="relative flex-1">
-            <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-sm text-slate-500">
-              ⌕
-            </span>
-            <input
-              type="text"
-              value={qInput}
-              onChange={(event) => setQInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  setQ(qInput.trim());
-                }
-              }}
-              placeholder="Cari booth… mis. curved island booth"
-              aria-label="Cari referensi booth"
-              className="w-full rounded-2xl border border-white/10 bg-[#0B0E18] py-3 pl-11 pr-4 text-sm text-slate-100 placeholder:text-slate-600 outline-none transition focus:border-cyan-300/60"
-            />
-          </div>
+          <BorderBeam size="md" colorVariant="colorful" borderRadius={16} className="min-w-0 flex-1">
+            <div className="relative flex-1">
+              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-sm text-slate-500">
+                ⌕
+              </span>
+              <input
+                type="text"
+                value={qInput}
+                onChange={(event) => setQInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    setQ(qInput.trim());
+                  }
+                }}
+                placeholder="Cari booth… mis. curved island booth"
+                aria-label="Cari referensi booth"
+                className="w-full rounded-2xl border border-white/10 bg-[#0B0E18] py-3 pl-11 pr-4 text-sm text-slate-100 placeholder:text-slate-600 outline-none transition focus:border-cyan-300/60"
+              />
+            </div>
+          </BorderBeam>
           <select
             value={style}
             onChange={(event) => {
@@ -201,18 +205,17 @@ export function DiscoveryPortal({ projects }: DiscoveryPortalProps) {
               </p>
               <div className="flex flex-wrap gap-1.5 px-1 pb-1">
                 {category.keywords.map((keyword) => (
-                  <button
+                  <MetallicButton
                     key={keyword}
                     type="button"
+                    size="sm"
                     onClick={() => pickKeyword(keyword)}
-                    className={`rounded-full border px-2.5 py-1 text-[10px] font-medium transition active:scale-[0.98] ${
-                      q === keyword
-                        ? "border-cyan-300/60 bg-cyan-400/15 text-cyan-100"
-                        : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/25 hover:text-white"
-                    }`}
+                    aria-pressed={q === keyword}
+                    paused={q !== keyword}
+                    className={q === keyword ? undefined : "opacity-60"}
                   >
                     {keyword}
-                  </button>
+                  </MetallicButton>
                 ))}
               </div>
             </div>
@@ -221,13 +224,9 @@ export function DiscoveryPortal({ projects }: DiscoveryPortalProps) {
 
         {(q || style) && (
           <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={resetAll}
-              className="rounded-full border border-white/10 px-4 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:border-white/25 hover:text-white"
-            >
+            <MetallicButton type="button" size="sm" onClick={resetAll}>
               Reset Filter
-            </button>
+            </MetallicButton>
           </div>
         )}
       </div>
@@ -245,13 +244,14 @@ export function DiscoveryPortal({ projects }: DiscoveryPortalProps) {
         ) : error ? (
           <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-3 rounded-2xl border border-red-400/20 bg-red-500/10 px-6 py-10 text-center">
             <p className="text-sm text-red-200">{error}</p>
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={() => void loadPage(1)}
-              className="rounded-full border border-red-300/30 px-4 py-1.5 text-[11px] font-semibold text-red-100 transition hover:bg-red-400/10"
+              className="text-red-100"
             >
               Coba lagi
-            </button>
+            </MetallicButton>
           </div>
         ) : items.length === 0 ? (
           <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-2 rounded-2xl border border-dashed border-white/10 px-6 py-12 text-center">
@@ -262,13 +262,14 @@ export function DiscoveryPortal({ projects }: DiscoveryPortalProps) {
             <p className="max-w-sm text-[11px] leading-relaxed text-slate-500">
               Coba kata kunci lain atau reset filter untuk melihat seluruh katalog.
             </p>
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={resetAll}
-              className="mt-2 rounded-full border border-cyan-300/30 px-4 py-1.5 text-[11px] font-semibold text-cyan-100 transition hover:bg-cyan-400/10"
+              className="mt-2"
             >
               Reset Filter
-            </button>
+            </MetallicButton>
           </div>
         ) : (
           <>
@@ -320,28 +321,28 @@ export function DiscoveryPortal({ projects }: DiscoveryPortalProps) {
             </div>
             {totalPages > 1 && (
               <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-                <button
+                <MetallicButton
                   type="button"
+                  size="sm"
                   disabled={!hasPrev || loading}
                   onClick={() => void loadPage(page - 1)}
-                  className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-300/40 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   « Prev
-                </button>
+                </MetallicButton>
                 <span className="notranslate font-mono text-[10px] text-slate-400" translate="no">
                   <span>Hal </span>
                   <span>{page}</span>
                   <span> / </span>
                   <span>{totalPages}</span>
                 </span>
-                <button
+                <MetallicButton
                   type="button"
+                  size="sm"
                   disabled={!hasNext || loading}
                   onClick={() => void loadPage(page + 1)}
-                  className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-300/40 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Next »
-                </button>
+                </MetallicButton>
               </div>
             )}
           </>
@@ -370,17 +371,15 @@ function CategoryPill({
   onClick: () => void;
 }) {
   return (
-    <button
+    <MetallicButton
       type="button"
+      size="sm"
       onClick={onClick}
       aria-pressed={active}
-      className={`rounded-full px-3 py-1.5 text-[11px] font-semibold transition active:scale-[0.98] ${
-        active
-          ? "bg-gradient-to-r from-cyan-400/20 via-sky-500/20 to-fuchsia-400/20 text-white ring-1 ring-inset ring-cyan-300/50"
-          : "border border-white/10 bg-white/[0.025] text-slate-400 hover:border-white/25 hover:text-slate-200"
-      }`}
+      paused={!active}
+      className={active ? undefined : "opacity-60"}
     >
       {label}
-    </button>
+    </MetallicButton>
   );
 }

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { apiGet, apiPostJson } from "@/lib/api";
 import { ReferenceHarvesterPanel } from "@/components/admin/ReferenceHarvesterPanel";
 import { LogoutButton } from "@/components/LogoutButton";
+import MetallicButton from "@/components/ui/button-metallic";
 
 const ADMIN_TABS = [
   { id: "references", label: "Referensi" },
@@ -67,19 +68,18 @@ export default function AdminPage() {
         {ADMIN_TABS.map((tab) => {
           const active = activeTab === tab.id;
           return (
-            <button
+            <MetallicButton
               key={tab.id}
               type="button"
+              size="sm"
               onClick={() => setActiveTab(tab.id)}
               aria-current={active ? "page" : undefined}
-              className={`-mb-px border-b-2 px-3 py-2 text-[11px] font-semibold transition-all duration-300 sm:px-4 sm:text-xs ${
-                active
-                  ? "border-cyan-300 bg-gradient-to-b from-cyan-400/10 to-transparent text-white shadow-[0_0_24px_rgba(0,240,255,0.10)]"
-                  : "border-transparent text-slate-400 hover:border-white/20 hover:text-slate-200"
-              }`}
+              aria-pressed={active}
+              paused={!active}
+              className={active ? undefined : "opacity-60"}
             >
               {tab.label}
-            </button>
+            </MetallicButton>
           );
         })}
       </div>
@@ -182,25 +182,25 @@ function ReferencesTab() {
       </p>
       {totalPages > 1 && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             disabled={paging || page <= 1}
             onClick={() => gotoPage(page - 1)}
-            className="rounded-full border border-slate-700 px-4 py-1.5 text-xs text-slate-200 hover:border-cyan-400/50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             « Prev
-          </button>
+          </MetallicButton>
           <span className="font-mono text-[11px] text-slate-400">
             Hal {page} / {totalPages}
           </span>
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             disabled={paging || page >= totalPages}
             onClick={() => void gotoPage(page + 1)}
-            className="rounded-full border border-slate-700 px-4 py-1.5 text-xs text-slate-200 hover:border-cyan-400/50 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Next »
-          </button>
+          </MetallicButton>
         </div>
       )}
     </div>
@@ -302,13 +302,13 @@ function LorasTab() {
                 className="w-full min-w-0 rounded-xl border border-white/10 bg-[#0B0E18] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 outline-none transition focus:border-fuchsia-300/60"
               />
             </label>
-            <button
+            <MetallicButton
               type="button"
               onClick={handleTrain}
-              className="inline-flex w-full items-center justify-center rounded-xl bg-gradient-to-r from-cyan-400/20 via-sky-500/20 to-fuchsia-400/20 px-4 py-2 text-[12px] font-bold text-white ring-1 ring-inset ring-cyan-300/40 transition hover:shadow-[0_0_30px_rgba(0,240,255,0.22)] active:scale-[0.99] md:w-auto"
+              className="w-full md:w-auto"
             >
               <span>Start Training</span>
-            </button>
+            </MetallicButton>
           </div>
         </div>
       </section>
@@ -361,13 +361,14 @@ function LorasTab() {
                     </p>
                   </div>
                   {job.status === "succeeded" && (
-                    <button
+                    <MetallicButton
                       type="button"
+                      size="sm"
                       onClick={() => activateJob(job.id)}
-                      className="shrink-0 rounded-xl border border-emerald-300/30 bg-emerald-400/10 px-3 py-1.5 text-[10px] font-bold text-emerald-100 transition hover:bg-emerald-400/20"
+                      className="shrink-0"
                     >
                       <span>Activate</span>
-                    </button>
+                    </MetallicButton>
                   )}
                 </div>
               </article>

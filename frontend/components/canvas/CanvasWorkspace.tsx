@@ -43,6 +43,7 @@ import { ReferenceSelectorModal, type ReferenceItem } from "@/components/Referen
 import { dataUrlToBlob, downloadDataUrl, type ExportMaps } from "@/lib/canvas-export";
 import type { AssetInfo, StageHandle } from "@/components/canvas/KonvaStage";
 import { LightingPanel } from "@/components/canvas/LightingPanel";
+import MetallicButton from "@/components/ui/button-metallic";
 
 const KonvaStage = dynamic(() => import("@/components/canvas/KonvaStage"), {
   ssr: false,
@@ -817,16 +818,16 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-panel backdrop-blur-xl px-3 py-2">
           <div ref={menuRef} className="relative">
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={() => setMenuOpen((prev) => !prev)}
               aria-expanded={menuOpen}
               aria-label="Menu navigasi"
               title="Menu navigasi"
-              className="rounded-full border border-slate-700 px-3 py-1 text-[11px] text-slate-300 hover:border-sky-500 transition"
             >
               ☰ Menu
-            </button>
+            </MetallicButton>
             {menuOpen && (
               <div className="absolute left-0 top-full z-40 mt-2 flex w-44 flex-col gap-1 rounded-2xl border border-slate-700 bg-[#0B0E18] p-2 shadow-2xl">
                 <Link
@@ -848,34 +849,32 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
               </div>
             )}
           </div>
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={undo}
             disabled={histSize.past === 0}
-            className="rounded-full border border-slate-700 px-3 py-1 text-[11px] text-slate-300 hover:border-sky-500 disabled:opacity-35 transition"
             title="Ctrl+Z"
           >
             ↶ Undo
-          </button>
-          <button
+          </MetallicButton>
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={redo}
             disabled={histSize.future === 0}
-            className="rounded-full border border-slate-700 px-3 py-1 text-[11px] text-slate-300 hover:border-sky-500 disabled:opacity-35 transition"
             title="Ctrl+Shift+Z / Ctrl+Y"
           >
             Redo ↷
-          </button>
-          <button
+          </MetallicButton>
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={() => setInspectorOpen((prev) => !prev)}
             aria-pressed={inspectorOpen}
+            paused={!inspectorOpen}
             title="Tampilkan/sembunyikan Inspektor"
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] transition ${
-              inspectorOpen
-                ? "border-cyan-300/60 bg-cyan-400/10 text-cyan-100"
-                : "border-slate-700 text-slate-300 hover:border-sky-500"
-            }`}
+            className={inspectorOpen ? undefined : "opacity-60"}
           >
             <span
               aria-hidden="true"
@@ -884,21 +883,19 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
               }`}
             />
             Inspektor
-          </button>
-          <button
+          </MetallicButton>
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={() => setScaleLock((prev) => !prev)}
             aria-pressed={scaleLock}
+            paused={!scaleLock}
             title="Kunci resize ke 85%–115% ukuran fisik sejati"
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] transition ${
-              scaleLock
-                ? "border-emerald-300/60 bg-emerald-400/10 text-emerald-100"
-                : "border-slate-700 text-slate-300 hover:border-sky-500"
-            }`}
+            className={scaleLock ? undefined : "opacity-60"}
           >
             <span aria-hidden="true">{scaleLock ? "🔒" : "🔓"}</span>
             {`Kunci Skala: ${scaleLock ? "Aktif" : "Bebas"}`}
-          </button>
+          </MetallicButton>
           <span
             className="notranslate font-mono text-[10px] text-slate-500"
             translate="no"
@@ -930,29 +927,25 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
                       ? "Tersimpan"
                       : "Idle"}
             </span>
-            <button
-              type="button"
-              onClick={() => void flush()}
-              className="rounded-full border border-slate-700 px-3 py-1 text-slate-300 hover:border-sky-500 transition"
-            >
+            <MetallicButton type="button" size="sm" onClick={() => void flush()}>
               Simpan
-            </button>
-            <button
+            </MetallicButton>
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={() => void downloadPdf()}
               disabled={exporting}
-              className="rounded-full border border-sky-500/40 px-3 py-1 font-semibold text-sky-200 hover:border-sky-400 disabled:opacity-60 transition"
             >
               {exporting ? "Mengunduh PDF…" : "Export PDF Layout"}
-            </button>
-            <button
+            </MetallicButton>
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={() => void runExport()}
               disabled={exporting}
-              className="rounded-full bg-gradient-to-r from-sky-500 to-blue-600 px-3 py-1 font-semibold text-white shadow-lg disabled:opacity-60 transition"
             >
               {exporting ? "Mengekspor…" : "Preview 3 Peta"}
-            </button>
+            </MetallicButton>
           </span>
         </div>
 
@@ -1061,41 +1054,43 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
                     {activeReference.category_slugs?.join(" · ") || activeReference.category_slug || (isGeneratedBase ? "BackgroundLayer · opacity 1.0" : "BackgroundLayer · opacity 0.6")}
                   </p>
                 </div>
-                <button
+                <MetallicButton
                   type="button"
+                  size="sm"
                   onClick={() => setReferenceOpen(true)}
-                  className="rounded-full border border-cyan-300/30 px-3 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-400/10"
                 >
                   Ganti
-                </button>
-                <button
+                </MetallicButton>
+                <MetallicButton
                   type="button"
+                  size="sm"
                   onClick={() => void clearSelectedReference()}
-                  className="rounded-full border border-white/10 px-3 py-1 text-[10px] font-semibold text-slate-300 transition hover:border-red-300/40 hover:text-red-200"
+                  className="text-red-200"
                 >
                   Hapus
-                </button>
+                </MetallicButton>
                 {syncableLighting && (
-                  <button
+                  <MetallicButton
                     type="button"
+                    size="sm"
                     onClick={() => pickLighting(syncableLighting)}
-                    className="rounded-full border border-fuchsia-300/30 bg-fuchsia-400/10 px-3 py-1 text-[10px] font-semibold text-fuchsia-100 transition hover:bg-fuchsia-400/20"
                     title="Terapkan lighting_profile referensi ke preset Lighting & Mood"
                   >
                     Sinkron Cahaya
-                  </button>
+                  </MetallicButton>
                 )}
               </>
             ) : (
               <>
                 <span className="text-slate-500">Belum ada — pilih referensi di galeri. Penerapan berjalan 2 tahap otomatis.</span>
-                <button
+                <MetallicButton
                   type="button"
+                  size="sm"
                   onClick={() => setReferenceOpen(true)}
-                  className="ml-auto rounded-full border border-cyan-300/30 px-3 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-400/10"
+                  className="ml-auto"
                 >
                   Pilih Referensi
-                </button>
+                </MetallicButton>
               </>
             )}
           </div>
@@ -1105,14 +1100,15 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
           {metaNotice && (
             <div className="mt-2 flex items-start justify-between gap-2 rounded-xl border border-amber-300/25 bg-amber-400/10 px-3 py-2">
               <p className="text-[10px] leading-relaxed text-amber-100">{metaNotice}</p>
-              <button
+              <MetallicButton
                 type="button"
+                size="icon"
                 onClick={() => setMetaNotice(null)}
                 aria-label="Tutup peringatan"
-                className="shrink-0 rounded-full border border-amber-300/30 px-2 py-0.5 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-400/20"
+                className="shrink-0"
               >
                 ✕
-              </button>
+              </MetallicButton>
             </div>
           )}
         </div>
@@ -1150,13 +1146,13 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
                     {asset.dim_length_cm}×{asset.dim_width_cm}×{asset.dim_height_cm} cm
                   </p>
                 </div>
-                <button
+                <MetallicButton
                   type="button"
+                  size="sm"
                   onClick={() => void addAsset(asset)}
-                  className="rounded-full border border-sky-700 px-3 py-1 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/10 transition"
                 >
                   + Kanvas
-                </button>
+                </MetallicButton>
               </li>
             ))}
 
@@ -1197,14 +1193,14 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
           <span className="font-mono text-[10px] text-slate-500">
             {placements.length} item · {selected ? `z${selected.z_index}` : "—"}
           </span>
-          <button
+          <MetallicButton
             type="button"
+            size="icon"
             onClick={() => setInspectorOpen(false)}
             aria-label="Tutup Inspektor"
-            className="rounded-lg border border-white/10 px-2 py-1 text-[10px] text-slate-300 transition hover:border-white/25 hover:text-white"
           >
             ✕
-          </button>
+          </MetallicButton>
         </div>
 
         {!selected && (
@@ -1256,14 +1252,15 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
                       Di luar skala riil ({(pct * 100).toFixed(0)}% — toleransi 85%–115%)
                     </p>
                   )}
-                  <button
+                  <MetallicButton
                     type="button"
+                    size="sm"
                     disabled={selected.is_locked}
                     onClick={() => void resetScale()}
-                    className="mt-2 w-full rounded-full border border-slate-700 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-300/50 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="mt-2 w-full"
                   >
                     Reset Skala Asli (100%)
-                  </button>
+                  </MetallicButton>
                 </div>
               );
             })()}
@@ -1304,51 +1301,55 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
               <div className="flex items-center gap-2">
                 <div className="grid grid-cols-3 gap-1">
                   {NUDGE_STEPS.map((step) => (
-                    <button
+                    <MetallicButton
                       key={step}
                       type="button"
+                      size="sm"
                       onClick={() => setNudgeStep(step)}
-                      className={`rounded-full border px-2 py-1 font-mono text-[10px] transition ${
-                        nudgeStep === step
-                          ? "border-sky-500 bg-sky-500/10 text-sky-300"
-                          : "border-slate-700 text-slate-400 hover:border-slate-500"
-                      }`}
+                      aria-pressed={nudgeStep === step}
+                      paused={nudgeStep !== step}
+                      className={nudgeStep === step ? undefined : "opacity-60"}
                     >
                       {step}px
-                    </button>
+                    </MetallicButton>
                   ))}
-                  <button
+                  <MetallicButton
                     type="button"
+                    size="icon"
                     disabled={selected.is_locked}
                     onClick={() => nudge(0, -1, nudgeStep)}
-                    className="col-start-2 rounded-lg border border-slate-700 py-1 text-[10px] text-slate-300 hover:border-slate-500 disabled:opacity-40 transition"
+                    className="col-start-2"
+                    aria-label="Geser ke atas"
                   >
                     ↑
-                  </button>
-                  <button
+                  </MetallicButton>
+                  <MetallicButton
                     type="button"
+                    size="icon"
                     disabled={selected.is_locked}
                     onClick={() => nudge(-1, 0, nudgeStep)}
-                    className="rounded-lg border border-slate-700 py-1 text-[10px] text-slate-300 hover:border-slate-500 disabled:opacity-40 transition"
+                    aria-label="Geser ke kiri"
                   >
                     ←
-                  </button>
-                  <button
+                  </MetallicButton>
+                  <MetallicButton
                     type="button"
+                    size="icon"
                     disabled={selected.is_locked}
                     onClick={() => nudge(0, 1, nudgeStep)}
-                    className="rounded-lg border border-slate-700 py-1 text-[10px] text-slate-300 hover:border-slate-500 disabled:opacity-40 transition"
+                    aria-label="Geser ke bawah"
                   >
                     ↓
-                  </button>
-                  <button
+                  </MetallicButton>
+                  <MetallicButton
                     type="button"
+                    size="icon"
                     disabled={selected.is_locked}
                     onClick={() => nudge(1, 0, nudgeStep)}
-                    className="rounded-lg border border-slate-700 py-1 text-[10px] text-slate-300 hover:border-slate-500 disabled:opacity-40 transition"
+                    aria-label="Geser ke kanan"
                   >
                     →
-                  </button>
+                  </MetallicButton>
                 </div>
                 <p className="text-[10px] leading-tight text-slate-500">
                   step {nudgeStep}px
@@ -1359,71 +1360,69 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
             </div>
 
             <div className="grid grid-cols-2 gap-1.5">
-              <button
+              <MetallicButton
                 type="button"
+                size="sm"
                 disabled={selected.is_locked}
                 onClick={() => changeLayer("front")}
-                className={btnGhost}
               >
                 Bring to Front
-              </button>
-              <button
+              </MetallicButton>
+              <MetallicButton
                 type="button"
+                size="sm"
                 disabled={selected.is_locked}
                 onClick={() => changeLayer("forward")}
-                className={btnGhost}
               >
                 Bring Forward
-              </button>
-              <button
+              </MetallicButton>
+              <MetallicButton
                 type="button"
+                size="sm"
                 disabled={selected.is_locked}
                 onClick={() => changeLayer("backward")}
-                className={btnGhost}
               >
                 Send Backward
-              </button>
-              <button
+              </MetallicButton>
+              <MetallicButton
                 type="button"
+                size="sm"
                 disabled={selected.is_locked}
                 onClick={() => changeLayer("back")}
-                className={btnGhost}
               >
                 Send to Back
-              </button>
+              </MetallicButton>
             </div>
 
             <div className="grid grid-cols-2 gap-1.5">
-              <button
+              <MetallicButton
                 type="button"
+                size="sm"
                 disabled={selected.is_locked}
                 onClick={toggleFlip}
-                className={btnGhost}
               >
                 {selected.flip_x ? "Unflip" : "Flip Horizontal"}
-              </button>
-              <button
+              </MetallicButton>
+              <MetallicButton
                 type="button"
+                size="sm"
                 onClick={() => update(selected.id, { is_locked: !selected.is_locked }, { history: true })}
-                className={`rounded-lg border px-2 py-1.5 text-[11px] transition ${
-                  selected.is_locked
-                    ? "border-amber-600 bg-amber-500/10 text-amber-300"
-                    : "border-slate-700 text-slate-300 hover:border-slate-500"
-                }`}
+                aria-pressed={selected.is_locked}
               >
                 {selected.is_locked ? "🔒 Terkunci" : "Lock Position"}
-              </button>
-              <button type="button" onClick={() => void duplicate(selected.id)} className={btnGhost}>
+              </MetallicButton>
+              <MetallicButton type="button" size="sm" onClick={() => void duplicate(selected.id)}>
                 Duplikat
-              </button>
-              <button
+              </MetallicButton>
+              <MetallicButton
                 type="button"
+                size="sm"
                 disabled={selected.is_locked}
                 onClick={() => void removePlacement(selected.id)}
-                className="rounded-lg border border-red-900 bg-red-950/20 px-2 py-1.5 text-[11px] text-red-300 hover:border-red-700 disabled:opacity-40 transition"
+                className="text-red-200"
               >
                 Hapus
-              </button>
+              </MetallicButton>
             </div>
           </>
         )}
@@ -1444,13 +1443,9 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
           <div className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-5">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-100">Preview 3 Peta Ekspor</h2>
-              <button
-                type="button"
-                onClick={() => setMaps(null)}
-                className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-300"
-              >
+              <MetallicButton type="button" size="sm" onClick={() => setMaps(null)}>
                 Tutup
-              </button>
+              </MetallicButton>
             </div>
             <div className="mt-4 grid gap-4 md:grid-cols-3">
               {(
@@ -1469,25 +1464,25 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
                   />
                   <figcaption className="flex items-center justify-between gap-2">
                     <span className="font-mono text-[10px] text-slate-400">{label}</span>
-                    <button
+                    <MetallicButton
                       type="button"
+                      size="sm"
                       onClick={() => downloadDataUrl(url, label)}
-                      className="rounded border border-sky-700 px-2 py-1 text-[10px] text-sky-300"
                     >
                       Unduh
-                    </button>
+                    </MetallicButton>
                   </figcaption>
-                  <button
+                  <MetallicButton
                     type="button"
+                    size="sm"
                     onClick={() => {
                       void navigator.clipboard?.write([
                         new ClipboardItem({ "image/png": dataUrlToBlob(url) }),
                       ]);
                     }}
-                    className="text-[10px] text-slate-500 hover:text-slate-300"
                   >
                     salin ke clipboard
-                  </button>
+                  </MetallicButton>
                 </figure>
               ))}
             </div>
@@ -1517,9 +1512,6 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
     </section>
   );
 }
-
-const btnGhost =
-  "rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-300 hover:border-slate-500 disabled:opacity-40 transition";
 
 /** Muat gambar + ukur dimensi natural & bbox alfa terlihat (downscale 64px).
  *

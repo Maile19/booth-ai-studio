@@ -8,6 +8,7 @@ import {
   submitRenderJob,
 } from "@/lib/api";
 import { dataUrlToBlob, downloadUrl, type ExportMaps } from "@/lib/canvas-export";
+import MetallicButton from "@/components/ui/button-metallic";
 
 export type RenderJob = {
   id: string;
@@ -367,14 +368,14 @@ export function AIRenderStudioPanel({
         {/* Enhance Prompt Section */}
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={handleEnhance}
               disabled={enhancing || !promptRaw.trim()}
-              className="rounded-xl border border-sky-600/50 bg-sky-950/40 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-900/50 disabled:opacity-50 transition"
             >
               {enhancing ? "⏳ Enhancing Prompt..." : "⚡ Enhance Prompt (Hermes)"}
-            </button>
+            </MetallicButton>
           </div>
 
           {promptEnhanced && (
@@ -399,14 +400,14 @@ export function AIRenderStudioPanel({
         </div>
 
         {/* Generate Render Button */}
-        <button
+        <MetallicButton
           type="button"
           onClick={handleGenerate}
           disabled={generating}
-          className="w-full rounded-2xl bg-gradient-to-r from-sky-500 via-blue-600 to-violet-600 py-3 text-sm font-bold text-white shadow-[0_0_20px_rgba(56,189,248,0.3)] hover:shadow-[0_0_30px_rgba(168,85,247,0.5)] active:scale-[0.98] transition-all duration-300"
+          className="w-full"
         >
           {generating ? "🚀 Memproses Render PNG..." : "🖼️ Generate Final PNG"}
-        </button>
+        </MetallicButton>
 
         {generating && (
           <div className="flex flex-col items-center gap-2 p-3 rounded-xl border border-sky-500/30 bg-sky-950/30">
@@ -421,9 +422,9 @@ export function AIRenderStudioPanel({
       {/* Preview Before - After */}
       {currentJob && currentJob.status === "completed" && currentJob.output_png_url && (
         <div className="mt-2 flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-950 p-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">Hasil Preview Before – After</h4>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="rounded border border-slate-700 px-2 py-0.5 text-[10px] font-mono text-slate-300">
                 Provider: {currentJob.provider || currentJob.mode || "—"}
               </span>
@@ -467,14 +468,14 @@ export function AIRenderStudioPanel({
           </div>
 
           <div className="flex justify-end mt-2">
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={handleDownload}
               disabled={downloading}
-              className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-4 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-900/50 transition flex items-center gap-2"
             >
               {downloading ? "⏳ Mengunduh..." : "📥 Download PNG (Render Result)"}
-            </button>
+            </MetallicButton>
           </div>
         </div>
       )}

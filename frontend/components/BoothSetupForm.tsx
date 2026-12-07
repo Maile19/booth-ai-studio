@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { apiPostJson, ApiError, BOOTH_PRESETS, BOOTH_TYPES, type BoothType, type Project } from "@/lib/api";
+import MetallicButton from "@/components/ui/button-metallic";
 
 type PresetKey = "3x3" | "3x6" | "6x6" | "custom";
 
@@ -83,32 +84,28 @@ export default function BoothSetupForm() {
         <span className="text-xs uppercase tracking-widest text-slate-500">Ukuran booth</span>
         <div className="grid gap-3 sm:grid-cols-4">
           {BOOTH_PRESETS.map((p) => (
-            <button
+            <MetallicButton
               key={p.key}
               type="button"
               onClick={() => choosePreset(p.key)}
-              className={`rounded-xl border px-4 py-3 text-left transition ${
-                preset === p.key
-                  ? "border-sky-500 bg-sky-500/10"
-                  : "border-slate-800 bg-slate-900/40 hover:border-slate-600"
-              }`}
+              aria-pressed={preset === p.key}
+              paused={preset !== p.key}
+              className={preset === p.key ? undefined : "opacity-60"}
             >
-              <div className="text-sm font-medium text-slate-100">{p.label}</div>
-              <div className="mt-0.5 text-[11px] text-slate-500">{p.dims}</div>
-            </button>
+              <span className="text-sm font-medium text-slate-100">{p.label}</span>
+              <span className="text-[11px] text-slate-500">{p.dims}</span>
+            </MetallicButton>
           ))}
-          <button
+          <MetallicButton
             type="button"
             onClick={() => choosePreset("custom")}
-            className={`rounded-xl border px-4 py-3 text-left transition ${
-              preset === "custom"
-                ? "border-sky-500 bg-sky-500/10"
-                : "border-slate-800 bg-slate-900/40 hover:border-slate-600"
-            }`}
+            aria-pressed={preset === "custom"}
+            paused={preset !== "custom"}
+            className={preset === "custom" ? undefined : "opacity-60"}
           >
-            <div className="text-sm font-medium text-slate-100">Custom</div>
-            <div className="mt-0.5 text-[11px] text-slate-500">Isi P × L × T sendiri</div>
-          </button>
+            <span className="text-sm font-medium text-slate-100">Custom</span>
+            <span className="text-[11px] text-slate-500">Isi P × L × T sendiri</span>
+          </MetallicButton>
         </div>
       </section>
 
@@ -143,19 +140,17 @@ export default function BoothSetupForm() {
         <span className="text-xs uppercase tracking-widest text-slate-500">Tipe bukaan</span>
         <div className="grid gap-3 sm:grid-cols-4">
           {BOOTH_TYPES.map((t) => (
-            <button
+            <MetallicButton
               key={t.value}
               type="button"
               onClick={() => setBoothType(t.value)}
-              className={`rounded-xl border px-4 py-3 text-left transition ${
-                boothType === t.value
-                  ? "border-sky-500 bg-sky-500/10"
-                  : "border-slate-800 bg-slate-900/40 hover:border-slate-600"
-              }`}
+              aria-pressed={boothType === t.value}
+              paused={boothType !== t.value}
+              className={boothType === t.value ? undefined : "opacity-60"}
             >
-              <div className="text-sm font-medium text-slate-100">{t.label}</div>
-              <div className="mt-0.5 text-[11px] text-slate-500">{t.hint}</div>
-            </button>
+              <span className="text-sm font-medium text-slate-100">{t.label}</span>
+              <span className="text-[11px] text-slate-500">{t.hint}</span>
+            </MetallicButton>
           ))}
         </div>
       </section>
@@ -185,13 +180,9 @@ export default function BoothSetupForm() {
         </div>
       )}
 
-      <button
-        type="submit"
-        disabled={saving}
-        className="w-fit rounded-xl bg-sky-500 px-6 py-3 text-sm font-medium text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
-      >
+      <MetallicButton type="submit" disabled={saving} className="w-fit">
         {saving ? "Menyimpan…" : "Buat project"}
-      </button>
+      </MetallicButton>
     </form>
   );
 }

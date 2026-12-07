@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import MetallicButton from "@/components/ui/button-metallic";
 
 export type ReferenceFilter = {
   category_slug: string;
@@ -102,20 +103,17 @@ export function ReferenceFiltersUI({ initial }: { initial: ReferenceFilter }) {
           className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-300 flex-1"
         />
         <div className="flex items-center gap-2">
-          <button
+          <MetallicButton
+            size="sm"
             onClick={() => setPage(filters.page - 1)}
             disabled={filters.page <= 1}
-            className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-300"
           >
             Previous
-          </button>
+          </MetallicButton>
           <span className="mx-2 text-xs text-slate-400">Page {filters.page}</span>
-          <button
-            onClick={() => setPage(filters.page + 1)}
-            className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-300"
-          >
+          <MetallicButton size="sm" onClick={() => setPage(filters.page + 1)}>
             Next
-          </button>
+          </MetallicButton>
         </div>
       </div>
     </div>

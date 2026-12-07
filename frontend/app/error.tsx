@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import MetallicButton from "@/components/ui/button-metallic";
 
 export default function ErrorPage({
   error,
@@ -49,13 +50,9 @@ export default function ErrorPage({
           </p>
         )}
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-          <button
-            type="button"
-            onClick={() => reset()}
-            className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-cyan-400/20 via-sky-500/20 to-fuchsia-400/20 px-4 py-2 text-[12px] font-bold text-white ring-1 ring-inset ring-cyan-300/40 transition hover:shadow-[0_0_30px_rgba(0,240,255,0.22)] active:scale-[0.99]"
-          >
+          <MetallicButton type="button" onClick={() => reset()}>
             <span>Coba Lagi</span>
-          </button>
+          </MetallicButton>
           <Link
             href="/"
             className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-[12px] font-semibold text-slate-300 transition hover:border-white/25 hover:text-white"

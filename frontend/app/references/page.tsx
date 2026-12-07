@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ReferenceFiltersUI } from "@/components/ReferenceFilters";
 import { RefFeed } from "@/components/ReferenceFilters";
 import { apiGet } from "@/lib/api";
+import MetallicButton from "@/components/ui/button-metallic";
 
 export default function ReferencesPage() {
   const [filters] = useState<{
@@ -95,13 +96,14 @@ export default function ReferencesPage() {
               <strong>{item.caption_text}</strong>{' '}
               <span className="text-[10px]">{item.category_slug}</span>
             </div>
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={() => window.dispatchEvent(new CustomEvent("reference-selected", { detail: item }))}
-              className="mt-2 rounded border border-sky-700 px-2 py-1 text-xs text-sky-300 hover:bg-sky-500/10"
+              className="mt-2"
             >
               Gunakan
-            </button>
+            </MetallicButton>
           </div>
         ))}
       </div>
@@ -119,25 +121,25 @@ export default function ReferencesPage() {
 
       {totalPages > 1 && (
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             disabled={paging || page <= 1}
             onClick={() => void gotoPage(page - 1)}
-            className="rounded-full border border-slate-700 px-4 py-1.5 text-xs text-slate-200 hover:border-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
             « Prev
-          </button>
+          </MetallicButton>
           <span className="font-mono text-[11px] text-slate-400">
             Hal {page} / {totalPages} · {items.length} dari {total}
           </span>
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             disabled={paging || page >= totalPages}
             onClick={() => void gotoPage(page + 1)}
-            className="rounded-full border border-slate-700 px-4 py-1.5 text-xs text-slate-200 hover:border-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Next »
-          </button>
+          </MetallicButton>
         </div>
       )}
     </div>

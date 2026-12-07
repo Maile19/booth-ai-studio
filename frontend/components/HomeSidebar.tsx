@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { LogoutButton } from "@/components/LogoutButton";
 import { ProjectCards } from "@/components/ProjectCards";
 import type { Project } from "@/lib/api";
+import MetallicButton from "@/components/ui/button-metallic";
 
 type HealthBadge = {
   ok: boolean;
@@ -54,17 +55,18 @@ export function HomeSidebar({ projects, isAdmin, health }: HomeSidebarProps) {
 
   return (
     <>
-      <button
+      <MetallicButton
         type="button"
+        size="sm"
         onClick={() => setOpen(true)}
         aria-label="Buka menu navigasi"
-        className="fixed left-3 top-3 z-40 inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-200 shadow-lg backdrop-blur transition hover:border-cyan-400/50 hover:text-white sm:left-4 sm:top-4"
+        className="fixed left-3 top-3 z-40 sm:left-4 sm:top-4"
       >
         <span aria-hidden="true">☰</span>
         <span className="notranslate font-mono text-[10px] text-slate-400" translate="no">
           Project ({projects.length})
         </span>
-      </button>
+      </MetallicButton>
 
       {open && (
         <div className="fixed inset-0 z-50">
@@ -82,14 +84,14 @@ export function HomeSidebar({ projects, isAdmin, health }: HomeSidebarProps) {
               <p className="font-mono text-[10px] uppercase tracking-[0.25em] text-cyan-200/80">
                 Booth AI Studio
               </p>
-              <button
+              <MetallicButton
                 type="button"
+                size="icon"
                 onClick={close}
                 aria-label="Tutup menu navigasi"
-                className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-300 transition hover:border-white/25 hover:text-white"
               >
                 ✕
-              </button>
+              </MetallicButton>
             </div>
 
             <nav className="flex flex-col gap-2">
@@ -128,15 +130,15 @@ export function HomeSidebar({ projects, isAdmin, health }: HomeSidebarProps) {
             </section>
 
             <section className="rounded-2xl border border-white/10">
-              <button
+              <MetallicButton
                 type="button"
                 onClick={() => setInfoOpen((prev) => !prev)}
                 aria-expanded={infoOpen}
-                className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-slate-300"
+                className="w-full"
               >
                 <span>Info sistem</span>
                 <span aria-hidden="true">{infoOpen ? "▾" : "▸"}</span>
-              </button>
+              </MetallicButton>
               {infoOpen && (
                 <div className="flex flex-col gap-2 px-4 pb-4">
                   {INFO_CARDS.map((card) => (

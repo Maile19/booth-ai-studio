@@ -7,6 +7,14 @@
   --accent-sky: #00F0FF;
   --accent-blue: #3B82F6;
   --accent-violet: #A855F7;
+  /* beUI button theme tokens (dark). */
+  --card: #0B0E18;
+  --muted: #1E293B;
+  --muted-foreground: #94A3B8;
+  --border: #1E293B;
+  --primary: #22D3EE;
+  --primary-foreground: #05050A;
+  --ring: #22D3EE;
 }
 
 @theme inline {
@@ -16,6 +24,13 @@
   --color-accent-sky: var(--accent-sky);
   --color-accent-blue: var(--accent-blue);
   --color-accent-violet: var(--accent-violet);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }

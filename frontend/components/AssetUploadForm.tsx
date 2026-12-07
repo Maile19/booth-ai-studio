@@ -10,6 +10,7 @@ import {
   type AssetCategoryOption,
   type AssetUploadResult,
 } from "@/lib/api";
+import MetallicButton from "@/components/ui/button-metallic";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED = ["image/jpeg", "image/png", "image/webp"];
@@ -353,14 +354,14 @@ export default function AssetUploadForm({ onUploaded }: Props) {
           <span className="text-[11px] uppercase tracking-wider text-slate-400">
             Foto barang <span className="text-sky-400">*</span>
           </span>
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={() => file && void classify(file, name)}
             disabled={!file || classifying}
-            className="rounded-full border border-cyan-300/25 bg-cyan-400/10 px-2.5 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-400/20 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {classifying ? "Mendeteksi…" : "✨ Deteksi AI"}
-          </button>
+          </MetallicButton>
         </div>
 
         <label
@@ -440,13 +441,14 @@ export default function AssetUploadForm({ onUploaded }: Props) {
                   <div className="h-full bg-sky-500 transition-all duration-300" style={{ width: `${bgProgress}%` }} />
                 </div>
               </div>
-              <button
+              <MetallicButton
                 type="button"
+                size="sm"
                 onClick={skipBgRemoval}
-                className="shrink-0 rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[10px] font-medium text-slate-300 transition hover:border-slate-500 hover:text-white"
+                className="shrink-0"
               >
                 Lewati
-              </button>
+              </MetallicButton>
             </div>
           )}
           {nobgFile && !isRemovingBg && (
@@ -536,9 +538,9 @@ export default function AssetUploadForm({ onUploaded }: Props) {
       {categoriesError && (
         <div className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
           Gagal memuat kategori: {categoriesError}{" "}
-          <button type="button" onClick={() => void loadCategories()} className="underline">
+          <MetallicButton type="button" size="sm" onClick={() => void loadCategories()}>
             Coba lagi
-          </button>
+          </MetallicButton>
         </div>
       )}
 
@@ -607,13 +609,9 @@ export default function AssetUploadForm({ onUploaded }: Props) {
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="submit"
-          disabled={!canSubmit}
-          className="rounded-xl bg-sky-500 px-6 py-3 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-sky-500/25 disabled:text-sky-200/70 disabled:ring-1 disabled:ring-inset disabled:ring-sky-700"
-        >
+        <MetallicButton type="submit" disabled={!canSubmit}>
           {busy ? "Mengunggah…" : isRemovingBg ? "Menghapus background…" : "Upload aset"}
-        </button>
+        </MetallicButton>
         {!canSubmit && !busy && (
           <span className="text-[11px] text-slate-400">
             {categoriesLoading

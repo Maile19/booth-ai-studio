@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import type { ReferenceItem } from "@/components/ReferenceSelectorModal";
+import MetallicButton from "@/components/ui/button-metallic";
 import {
   apiPostJson,
   applyReference,
@@ -125,15 +126,15 @@ export function PreprocessModal({ reference, projects, onClose }: PreprocessModa
       >
         <div className="flex items-start justify-between gap-3">
           <h2 className="text-base font-bold text-slate-50">Proses Referensi ke Studio</h2>
-          <button
+          <MetallicButton
             type="button"
+            size="icon"
             onClick={onClose}
             disabled={phase === "working"}
             aria-label="Tutup"
-            className="rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-slate-300 transition hover:border-white/25 disabled:opacity-40"
           >
             ✕
-          </button>
+          </MetallicButton>
         </div>
 
         <div className="mt-3 flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
@@ -159,31 +160,27 @@ export function PreprocessModal({ reference, projects, onClose }: PreprocessModa
           A. Target Project
         </p>
         <div className="mt-2 grid grid-cols-2 gap-2">
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={() => setTab("new")}
             aria-pressed={tab === "new"}
-            className={`rounded-xl border px-3 py-2.5 text-[11px] font-bold transition ${
-              tab === "new"
-                ? "border-cyan-300/60 bg-cyan-400/10 text-cyan-100"
-                : "border-white/10 text-slate-300 hover:border-white/25"
-            }`}
+            paused={tab !== "new"}
+            className={tab === "new" ? undefined : "opacity-60"}
           >
             Buat Project Baru
-          </button>
-          <button
+          </MetallicButton>
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={() => setTab("existing")}
             disabled={projects.length === 0}
             aria-pressed={tab === "existing"}
-            className={`rounded-xl border px-3 py-2.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
-              tab === "existing"
-                ? "border-cyan-300/60 bg-cyan-400/10 text-cyan-100"
-                : "border-white/10 text-slate-300 hover:border-white/25"
-            }`}
+            paused={tab !== "existing"}
+            className={tab === "existing" ? undefined : "opacity-60"}
           >
             Lanjutkan yang Ada
-          </button>
+          </MetallicButton>
         </div>
 
         {tab === "new" ? (
@@ -198,32 +195,30 @@ export function PreprocessModal({ reference, projects, onClose }: PreprocessModa
             />
             <div className="flex flex-wrap gap-1.5">
               {BOOTH_PRESETS.map((item) => (
-                <button
+                <MetallicButton
                   key={item.key}
                   type="button"
+                  size="sm"
                   onClick={() => {
                     setPreset(item.key);
                     setCustomOpen(false);
                   }}
                   aria-pressed={!customOpen && preset === item.key}
-                  className={`rounded-full px-3 py-1.5 text-[11px] font-semibold transition ${
-                    !customOpen && preset === item.key
-                      ? "bg-cyan-400/15 text-cyan-100 ring-1 ring-inset ring-cyan-300/50"
-                      : "border border-white/10 text-slate-300 hover:border-white/25"
-                  }`}
+                  paused={customOpen || preset !== item.key}
+                  className={!customOpen && preset === item.key ? undefined : "opacity-60"}
                 >
                   {item.label} · {item.dims}
-                </button>
+                </MetallicButton>
               ))}
             </div>
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={() => setCustomOpen((prev) => !prev)}
               aria-expanded={customOpen}
-              className="text-left text-[11px] font-semibold text-slate-400 hover:text-slate-200"
             >
               {customOpen ? "▾" : "▸"} Ukuran kustom (cm)
-            </button>
+            </MetallicButton>
             {customOpen && (
               <div className="grid grid-cols-3 gap-2">
                 {(
@@ -277,35 +272,34 @@ export function PreprocessModal({ reference, projects, onClose }: PreprocessModa
         </p>
         <div className="mt-2 flex flex-col gap-2">
           {MODES.map((item) => (
-            <button
+            <MetallicButton
               key={item.id}
               type="button"
               onClick={() => setMode(item.id)}
               aria-pressed={mode === item.id}
-              className={`rounded-2xl border p-3 text-left transition ${
-                mode === item.id
-                  ? "border-cyan-300/60 bg-cyan-400/10"
-                  : "border-white/10 hover:border-white/25"
-              }`}
+              paused={mode !== item.id}
+              className={mode === item.id ? "h-auto w-full py-2" : "h-auto w-full py-2 opacity-60"}
             >
-              <span className="flex items-center gap-2 text-xs font-bold text-slate-100">
-                <span
-                  aria-hidden="true"
-                  className={`inline-block h-3 w-3 rounded-full border ${
-                    mode === item.id ? "border-cyan-300 bg-cyan-300" : "border-slate-500"
-                  }`}
-                />
-                {item.title}
-                {item.recommended && (
-                  <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-200">
-                    Direkomendasikan
-                  </span>
-                )}
+              <span className="flex w-full flex-col gap-1 text-left">
+                <span className="flex items-center gap-2 text-xs font-bold text-slate-100">
+                  <span
+                    aria-hidden="true"
+                    className={`inline-block h-3 w-3 shrink-0 rounded-full border ${
+                      mode === item.id ? "border-cyan-300 bg-cyan-300" : "border-slate-500"
+                    }`}
+                  />
+                  {item.title}
+                  {item.recommended && (
+                    <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-200">
+                      Direkomendasikan
+                    </span>
+                  )}
+                </span>
+                <span className="block text-[11px] leading-relaxed text-slate-400">
+                  {item.desc}
+                </span>
               </span>
-              <span className="mt-1 block text-[11px] leading-relaxed text-slate-400">
-                {item.desc}
-              </span>
-            </button>
+            </MetallicButton>
           ))}
         </div>
 
@@ -321,18 +315,18 @@ export function PreprocessModal({ reference, projects, onClose }: PreprocessModa
           </p>
         )}
 
-        <button
+        <MetallicButton
           type="button"
           onClick={() => void handleProcess()}
           disabled={phase === "working" || (tab === "existing" && !selectedProjectId)}
-          className="mt-4 w-full rounded-2xl bg-sky-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+          className="mt-4 w-full"
         >
           {phase === "working"
             ? "Memproses…"
             : phase === "error"
               ? "Coba Lagi"
               : "Proses & Buka Studio"}
-        </button>
+        </MetallicButton>
       </div>
     </div>
   );

@@ -3,6 +3,7 @@
 import React from "react";
 
 import { LIGHTING_PRESETS } from "@/lib/canvas";
+import MetallicButton from "@/components/ui/button-metallic";
 
 export type LightingValues = {
   lighting_preset: string;
@@ -62,18 +63,17 @@ export function LightingPanel({ values, onChange, onPresetChange, status = "idle
 
       <div className="flex flex-wrap gap-1.5">
         {PRESET_OPTIONS.map((p) => (
-          <button
+          <MetallicButton
             key={p.value}
             type="button"
+            size="sm"
             onClick={() => onPresetChange(p.value)}
-            className={
-              activePreset === p.value
-                ? "rounded-lg border-sky-500 bg-sky-500/15 px-2 py-1 text-[10px] font-semibold text-sky-200"
-                : "rounded-lg border-slate-700 px-2 py-1 text-[10px] text-slate-300 hover:border-slate-500"
-            }
+            aria-pressed={activePreset === p.value}
+            paused={activePreset !== p.value}
+            className={activePreset === p.value ? undefined : "opacity-60"}
           >
             {p.label}
-          </button>
+          </MetallicButton>
         ))}
         {!presetExists && (
           <span className="text-[10px] text-slate-500" title="Preset lama dari proyek">

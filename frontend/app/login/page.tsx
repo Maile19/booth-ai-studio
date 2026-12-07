@@ -2,6 +2,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import MetallicButton from "@/components/ui/button-metallic";
 
 function resolvePostLoginPath(search: string): string {
   const params = new URLSearchParams(search);
@@ -45,7 +46,7 @@ export default function LoginPage() {
     <div className="p-8">
       <input type="text" placeholder="Email" onChange={(e) => setEmail(e.target.value)} className="border p-2" />
       <input type="password" placeholder="Password" onChange={(e) => setPassword(e.target.value)} className="border p-2" />
-      <button onClick={handleLogin} className="bg-blue-500 text-white p-2">Login</button>
+      <MetallicButton onClick={handleLogin}>Login</MetallicButton>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import AssetUploadForm from "@/components/AssetUploadForm";
+import MetallicButton from "@/components/ui/button-metallic";
 import {
   apiDelete,
   apiGet,
@@ -204,33 +205,31 @@ export default function ProjectWorkspace({
               {categoryFilter !== "all" ? `/${assets.length}` : ""})
             </h2>
             <div className="flex flex-wrap items-center gap-2">
-              <button
+              <MetallicButton
                 type="button"
+                size="sm"
                 onClick={() => setCategoryFilter("all")}
-                className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                  categoryFilter === "all"
-                    ? "bg-gradient-to-r from-cyan-400/20 via-sky-500/20 to-fuchsia-400/20 text-white ring-1 ring-inset ring-cyan-300/60 shadow-[0_0_20px_rgba(0,240,255,0.18)]"
-                    : "border border-white/10 bg-white/[0.03] text-slate-400 hover:border-cyan-300/30 hover:text-slate-200"
-                }`}
+                aria-pressed={categoryFilter === "all"}
+                paused={categoryFilter !== "all"}
+                className={categoryFilter === "all" ? undefined : "opacity-60"}
               >
                 Semua
                 <span className="ml-1.5 font-mono text-[10px] opacity-70">({assets.length})</span>
-              </button>
+              </MetallicButton>
               {filterOptions.map((option) => (
-                <button
+                <MetallicButton
                   key={option.slug}
                   type="button"
+                  size="sm"
                   onClick={() => setCategoryFilter(option.slug)}
-                  className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                    categoryFilter === option.slug
-                      ? "bg-gradient-to-r from-cyan-400/20 via-sky-500/20 to-fuchsia-400/20 text-white ring-1 ring-inset ring-cyan-300/60 shadow-[0_0_20px_rgba(0,240,255,0.18)]"
-                      : "border border-white/10 bg-white/[0.03] text-slate-400 hover:border-cyan-300/30 hover:text-slate-200"
-                  }`}
+                  aria-pressed={categoryFilter === option.slug}
+                  paused={categoryFilter !== option.slug}
+                  className={categoryFilter === option.slug ? undefined : "opacity-60"}
                   title={`${option.count} aset`}
                 >
                   {option.label}
                   <span className="ml-1.5 font-mono text-[10px] opacity-70">({option.count})</span>
-                </button>
+                </MetallicButton>
               ))}
             </div>
           </div>
@@ -263,13 +262,14 @@ export default function ProjectWorkspace({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">
                           <h3 className="truncate text-sm font-medium text-slate-100">{asset.name}</h3>
-                          <button
+                          <MetallicButton
+                            size="sm"
                             onClick={() => void removeAsset(asset.id)}
                             disabled={busyId === asset.id}
-                            className="shrink-0 text-[10px] uppercase tracking-wider text-slate-600 transition hover:text-red-400 disabled:opacity-40"
+                            className="shrink-0 text-red-200"
                           >
                             hapus
-                          </button>
+                          </MetallicButton>
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                           <span className="rounded-md bg-gradient-to-r from-cyan-400/15 to-fuchsia-400/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 ring-1 ring-inset ring-cyan-300/25">
@@ -291,14 +291,14 @@ export default function ProjectWorkspace({
                         {asset.estimated_unit_price.toLocaleString("id-ID")}
                       </p>
                       <div className="flex items-center gap-2">
-                        <button
+                        <MetallicButton
                           type="button"
+                          size="sm"
                           onClick={() => startEdit(asset)}
                           disabled={editingId === asset.id}
-                          className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] font-semibold text-slate-300 transition hover:border-cyan-300/40 hover:text-cyan-100 disabled:opacity-40"
                         >
                           {editingId === asset.id ? "Mengedit…" : "Edit"}
-                        </button>
+                        </MetallicButton>
                         <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">
                           {asset.nobg_png_url ? "bg dihapus" : "bg asli"}
                         </span>
@@ -347,22 +347,22 @@ export default function ProjectWorkspace({
                           <p className="mt-2 text-[10px] text-red-300">{editError}</p>
                         )}
                         <div className="mt-2 flex justify-end gap-2">
-                          <button
+                          <MetallicButton
                             type="button"
+                            size="sm"
                             onClick={() => setEditingId(null)}
                             disabled={editBusy}
-                            className="rounded-full border border-white/10 px-2.5 py-1 text-[10px] font-semibold text-slate-300 transition hover:bg-white/5 disabled:opacity-40"
                           >
                             Batal
-                          </button>
-                          <button
+                          </MetallicButton>
+                          <MetallicButton
                             type="button"
+                            size="sm"
                             onClick={() => void saveEdit(asset)}
                             disabled={editBusy}
-                            className="rounded-full bg-gradient-to-r from-cyan-400/30 to-fuchsia-400/30 px-2.5 py-1 text-[10px] font-semibold text-white ring-1 ring-inset ring-cyan-300/40 transition hover:from-cyan-400/40 hover:to-fuchsia-400/40 disabled:opacity-40"
                           >
                             {editBusy ? "Menyimpan…" : "Simpan"}
-                          </button>
+                          </MetallicButton>
                         </div>
                       </div>
                     )}

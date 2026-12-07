@@ -13,6 +13,7 @@ import {
 
 import { apiDelete, apiGet, applyReference, type ProjectDetail } from "@/lib/api";
 import { LIGHTING_PRESETS } from "@/lib/canvas";
+import MetallicButton from "@/components/ui/button-metallic";
 
 export type ReferenceItem = {
   id: string;
@@ -304,28 +305,23 @@ export function ReferenceSelectorModal({
                 : `${total} referensi kurasi · klik kartu untuk menerapkan ke Base Kanvas`}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full border border-white/10 px-3 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:border-white/25 hover:bg-white/5 hover:text-white"
-          >
+          <MetallicButton type="button" size="sm" onClick={onClose}>
             ✕ Tutup
-          </button>
+          </MetallicButton>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5">
           <div className="mx-auto flex w-full max-w-2xl flex-col gap-3 border-b border-white/10 pb-4 md:max-w-3xl">
           <div className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {styleOptions.map((option) => (
-              <button
+              <MetallicButton
                 key={option.slug || "all"}
                 type="button"
+                size="sm"
                 onClick={() => setStyle(option.slug)}
-                className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold transition ${
-                  style === option.slug
-                    ? "bg-gradient-to-r from-cyan-400/20 via-sky-500/20 to-fuchsia-400/20 text-white ring-1 ring-inset ring-cyan-300/60 shadow-[0_0_24px_rgba(0,240,255,0.18)]"
-                    : "border border-white/10 bg-white/[0.03] text-slate-400 hover:border-cyan-300/30 hover:text-slate-200"
-                }`}
+                aria-pressed={style === option.slug}
+                paused={style !== option.slug}
+                className={style === option.slug ? "shrink-0" : "shrink-0 opacity-60"}
               >
                 {option.label}
                 <span
@@ -335,7 +331,7 @@ export function ReferenceSelectorModal({
                 >
                   {option.count}
                 </span>
-              </button>
+              </MetallicButton>
             ))}
           </div>
 
@@ -396,21 +392,22 @@ export function ReferenceSelectorModal({
                 className="w-full rounded-xl border border-white/10 bg-[#0B0E18] py-2 pl-9 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-300/60 focus:outline-none"
               />
             </div>
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={resetFilters}
-              className="shrink-0 rounded-xl border border-white/10 px-3 py-2 text-[11px] font-semibold text-slate-300 transition hover:border-fuchsia-300/40 hover:text-white"
+              className="shrink-0"
             >
               Reset Filter
-            </button>
+            </MetallicButton>
           </div>
 
           {taxonomyError && (
             <p className="text-[11px] text-amber-300">
               Taksonomi gagal dimuat: {taxonomyError}{" "}
-              <button type="button" onClick={loadTaxonomy} className="underline">
+              <MetallicButton type="button" size="sm" onClick={loadTaxonomy}>
                 Coba lagi
-              </button>
+              </MetallicButton>
             </p>
           )}
         </div>
@@ -424,13 +421,14 @@ export function ReferenceSelectorModal({
           ) : error ? (
             <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-3 rounded-2xl border border-red-400/20 bg-red-500/10 px-6 py-14 text-center md:max-w-3xl">
               <p className="text-sm text-red-200">{error}</p>
-              <button
+              <MetallicButton
                 type="button"
+                size="sm"
                 onClick={() => void loadReferences(1)}
-                className="rounded-full border border-red-300/30 px-4 py-1.5 text-[11px] font-semibold text-red-100 transition hover:bg-red-400/10"
+                className="text-red-100"
               >
                 Coba lagi
-              </button>
+              </MetallicButton>
             </div>
           ) : items.length === 0 ? (
             <div className="mx-auto flex w-full max-w-2xl flex-col items-center justify-center gap-2 py-16 text-center md:max-w-3xl">
@@ -441,13 +439,14 @@ export function ReferenceSelectorModal({
               <p className="max-w-sm text-xs leading-relaxed text-slate-500">
                 Coba longgarkan filter atau reset untuk melihat seluruh koleksi.
               </p>
-              <button
+              <MetallicButton
                 type="button"
+                size="sm"
                 onClick={resetFilters}
-                className="mt-2 rounded-full border border-cyan-300/30 px-4 py-1.5 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-400/10"
+                className="mt-2"
               >
                 Reset Filter
-              </button>
+              </MetallicButton>
             </div>
           ) : (
             <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-4 md:max-w-3xl">
@@ -471,8 +470,9 @@ export function ReferenceSelectorModal({
                     className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] text-left transition hover:-translate-y-0.5 hover:border-cyan-300/50 hover:shadow-[0_0_32px_rgba(0,240,255,0.18)] focus:border-cyan-300/70 focus:outline-none disabled:opacity-60"
                   >
                     {isAdmin && (
-                      <button
+                      <MetallicButton
                         type="button"
+                        size="sm"
                         aria-label={`Hapus referensi ${reference.caption_text || reference.id}`}
                         disabled={deletingId === reference.id}
                         onClick={(event) => void handleDelete(event, reference)}
@@ -481,10 +481,10 @@ export function ReferenceSelectorModal({
                             void handleDelete(event, reference);
                           }
                         }}
-                        className="absolute right-2 top-2 z-10 rounded-lg border border-white/15 bg-[#05050A]/85 px-2 py-1 text-[10px] font-semibold text-slate-200 backdrop-blur-sm transition hover:border-rose-400/60 hover:text-rose-200 disabled:opacity-50"
+                        className="absolute right-2 top-2 z-10 text-red-200"
                       >
                         {deletingId === reference.id ? "…" : "Hapus"}
-                      </button>
+                      </MetallicButton>
                     )}
                     <div className="relative aspect-[4/3] overflow-hidden bg-slate-950">
                       <img
@@ -549,28 +549,28 @@ export function ReferenceSelectorModal({
 
         {totalPages > 1 && (
           <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-3 pb-1 md:px-5">
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               disabled={loading || page <= 1}
               onClick={() => void loadReferences(page - 1)}
-              className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-300/40 disabled:cursor-not-allowed disabled:opacity-40"
             >
               « Prev
-            </button>
+            </MetallicButton>
             <span className="notranslate font-mono text-[10px] text-slate-400" translate="no">
               <span>Hal </span>
               <span>{page}</span>
               <span> / </span>
               <span>{totalPages}</span>
             </span>
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               disabled={loading || page >= totalPages}
               onClick={() => void loadReferences(page + 1)}
-              className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-300/40 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Next »
-            </button>
+            </MetallicButton>
           </div>
         )}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/10 px-3 py-2 text-[10px] text-slate-500 md:px-5 md:py-3 md:text-[11px]">

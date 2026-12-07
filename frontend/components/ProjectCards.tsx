@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { apiDelete, type Project } from "@/lib/api";
+import MetallicButton from "@/components/ui/button-metallic";
 
 export function ProjectCards({ projects }: { projects: Project[] }) {
   const [items, setItems] = useState<Project[]>(projects);
@@ -67,18 +68,19 @@ export function ProjectCards({ projects }: { projects: Project[] }) {
                 {p.lighting_preset}
               </p>
             </Link>
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               aria-label={`Hapus project ${p.title}`}
               disabled={deletingId === p.id}
               onClick={(event) => void handleDelete(event, p)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") void handleDelete(event, p);
               }}
-              className="absolute right-3 top-3 rounded-lg border border-slate-700 bg-slate-950/70 px-2 py-1 text-[10px] font-semibold text-slate-300 transition hover:border-rose-400/60 hover:text-rose-200 disabled:opacity-50"
+              className="absolute right-3 top-3 text-red-200"
             >
               {deletingId === p.id ? "…" : "Hapus"}
-            </button>
+            </MetallicButton>
           </div>
         ))}
       </div>

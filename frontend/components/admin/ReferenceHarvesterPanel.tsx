@@ -20,6 +20,7 @@ import {
   requireLogin,
 } from "@/lib/api";
 import { LIGHTING_PRESETS } from "@/lib/canvas";
+import MetallicButton from "@/components/ui/button-metallic";
 import {
   HARVEST_KEYWORD_CATEGORIES,
   countKeywords,
@@ -604,14 +605,14 @@ function Modal({
             <h3 className="text-sm font-bold text-[#F8FAFC] sm:text-base">{title}</h3>
             {subtitle && <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{subtitle}</p>}
           </div>
-          <button
+          <MetallicButton
             type="button"
+            size="icon"
             onClick={onClose}
             aria-label="Tutup dialog"
-            className="rounded-full border border-white/10 p-2 text-slate-400 transition hover:border-white/25 hover:bg-white/5 hover:text-white"
           >
             <Icon name="x" className="h-4 w-4" />
-          </button>
+          </MetallicButton>
         </div>
         <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && (
@@ -656,14 +657,14 @@ function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: nu
               <p className="text-[12px] font-bold">{toast.title}</p>
               {toast.message && <p className="mt-0.5 text-[11px] leading-relaxed opacity-85">{toast.message}</p>}
             </div>
-            <button
+            <MetallicButton
               type="button"
+              size="icon"
               onClick={() => onDismiss(toast.id)}
               aria-label="Tutup notifikasi"
-              className="rounded-full p-1 opacity-70 transition hover:bg-white/10 hover:opacity-100"
             >
               <Icon name="x" className="h-3.5 w-3.5" />
-            </button>
+            </MetallicButton>
           </div>
         );
       })}
@@ -1240,15 +1241,15 @@ function HarvestControlDeck({
           </div>
         </div>
 
-        <button
+        <MetallicButton
           type="button"
           onClick={() => void handleAllStyles()}
           disabled={busy("all-styles")}
-          className="group mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400/20 via-sky-500/20 to-fuchsia-400/20 px-4 py-2.5 text-[12px] font-bold text-white ring-1 ring-inset ring-cyan-300/40 transition-all duration-300 hover:shadow-[0_0_34px_rgba(0,240,255,0.22)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+          className="mt-4 w-full"
         >
           {busy("all-styles") ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white" /> : <Icon name="sparkles" />}
           Panen Semua Style (1-Klik)
-        </button>
+        </MetallicButton>
       </div>
 
       {/* 2. Keyword harvester */}
@@ -1292,48 +1293,44 @@ function HarvestControlDeck({
                   <span>dipilih</span>
                 </span>
               )}
-              <button
+              <MetallicButton
                 type="button"
+                size="sm"
                 onClick={clearKeywords}
                 disabled={selectedKeywordCount === 0}
-                className="text-[10px] font-semibold text-slate-500 transition hover:text-fuchsia-200 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <span>Bersihkan</span>
-              </button>
+              </MetallicButton>
             </span>
           </div>
 
           <div className="mt-1.5 flex max-w-full gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Kategori kata kunci">
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               role="tab"
               aria-selected={pickerCategory === "all"}
               onClick={() => setPickerCategory("all")}
-              className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold transition-all duration-300 active:scale-[0.98] ${
-                pickerCategory === "all"
-                  ? "bg-gradient-to-r from-fuchsia-400/25 via-pink-500/20 to-cyan-400/25 text-white ring-1 ring-inset ring-fuchsia-300/50"
-                  : "border border-white/10 bg-white/[0.025] text-slate-400 hover:border-white/25 hover:text-slate-200"
-              }`}
+              paused={pickerCategory !== "all"}
+              className={pickerCategory === "all" ? "shrink-0" : "shrink-0 opacity-60"}
             >
               <span>Semua</span>
-            </button>
+            </MetallicButton>
             {HARVEST_KEYWORD_CATEGORIES.map((category) => {
               const active = pickerCategory === category.id;
               return (
-                <button
+                <MetallicButton
                   key={category.id}
                   type="button"
+                  size="sm"
                   role="tab"
                   aria-selected={active}
                   onClick={() => setPickerCategory(category.id)}
-                  className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold transition-all duration-300 active:scale-[0.98] ${
-                    active
-                      ? "bg-gradient-to-r from-fuchsia-400/25 via-pink-500/20 to-cyan-400/25 text-white ring-1 ring-inset ring-fuchsia-300/50"
-                      : "border border-white/10 bg-white/[0.025] text-slate-400 hover:border-white/25 hover:text-slate-200"
-                  }`}
+                  paused={!active}
+                  className={active ? "shrink-0" : "shrink-0 opacity-60"}
                 >
                   <span>{category.label}</span>
-                </button>
+                </MetallicButton>
               );
             })}
           </div>
@@ -1351,22 +1348,20 @@ function HarvestControlDeck({
                     {category.keywords.map((keyword) => {
                       const active = activeKeywordsLower.has(keyword.toLowerCase());
                       return (
-                        <button
+                        <MetallicButton
                           key={keyword}
                           type="button"
+                          size="sm"
                           aria-pressed={active}
                           onClick={() => toggleKeywordPill(keyword)}
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-semibold transition-all duration-300 active:scale-[0.97] ${
-                            active
-                              ? "border-cyan-300/60 bg-cyan-400/15 text-cyan-50 shadow-[0_0_18px_rgba(0,240,255,0.25)]"
-                              : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-fuchsia-300/40 hover:text-fuchsia-50"
-                          }`}
+                          paused={!active}
+                          className={active ? "shrink-0" : "shrink-0 opacity-60"}
                         >
                           <span className={active ? "font-bold text-cyan-200" : "font-bold text-slate-600"}>
                             {active ? "✓" : "+"}
                           </span>
                           <span>{keyword}</span>
-                        </button>
+                        </MetallicButton>
                       );
                     })}
                   </div>
@@ -1419,15 +1414,15 @@ function HarvestControlDeck({
 
         {keywordsError && <p className="mt-2 text-[11px] text-rose-300">{keywordsError}</p>}
 
-        <button
+        <MetallicButton
           type="button"
           onClick={() => void handleKeywords()}
           disabled={busy("keywords")}
-          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-fuchsia-300/30 bg-fuchsia-400/10 px-4 py-2.5 text-[12px] font-bold text-fuchsia-50 transition-all duration-300 hover:bg-fuchsia-400/20 hover:shadow-[0_0_30px_rgba(217,70,239,0.18)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+          className="mt-3 w-full"
         >
           {busy("keywords") ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-fuchsia-300/30 border-t-fuchsia-100" /> : <Icon name="sparkles" />}
           Panen Kata Kunci
-        </button>
+        </MetallicButton>
       </div>
 
       {/* 3. Batch URL ingest */}
@@ -1469,15 +1464,15 @@ function HarvestControlDeck({
 
         {urlsError && <p className="mt-2 text-[11px] text-rose-300">{urlsError}</p>}
 
-        <button
+        <MetallicButton
           type="button"
           onClick={() => void handleUrls()}
           disabled={busy("urls")}
-          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-cyan-300/30 bg-cyan-400/10 px-4 py-2.5 text-[12px] font-bold text-cyan-50 transition-all duration-300 hover:bg-cyan-400/20 hover:shadow-[0_0_30px_rgba(0,240,255,0.18)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+          className="mt-3 w-full"
         >
           {busy("urls") ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-cyan-300/30 border-t-cyan-100" /> : <Icon name="link" />}
           Ingest URL
-        </button>
+        </MetallicButton>
       </div>
 
       {/* 4. Direct multi-file upload */}
@@ -1618,15 +1613,15 @@ function HarvestControlDeck({
           </p>
         )}
 
-        <button
+        <MetallicButton
           type="button"
           onClick={() => void handleUpload()}
           disabled={busy("upload") || files.length === 0}
-          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-fuchsia-300/30 bg-fuchsia-400/10 px-4 py-2.5 text-[12px] font-bold text-fuchsia-50 transition-all duration-300 hover:bg-fuchsia-400/20 hover:shadow-[0_0_30px_rgba(217,70,239,0.18)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+          className="mt-3 w-full"
         >
           {busy("upload") ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-fuchsia-300/30 border-t-fuchsia-100" /> : <Icon name="upload" />}
           Upload Gambar
-        </button>
+        </MetallicButton>
       </div>
     </div>
   );
@@ -1688,21 +1683,22 @@ function JobMonitor({ jobs, loading, error, hasActiveJob, onRefresh, refreshing,
             <span className={`h-1.5 w-1.5 rounded-full ${hasActiveJob ? "animate-pulse bg-cyan-300" : "bg-slate-500"}`} />
             <span>{hasActiveJob ? "Polling aktif" : "Polling berhenti"}</span>
           </span>
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={onRefresh}
             disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[10px] font-semibold text-slate-300 transition hover:border-cyan-300/40 hover:text-white disabled:opacity-50"
           >
             <Icon name="refresh" className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             <span>Refresh</span>
-          </button>
-          <button
+          </MetallicButton>
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={onCleanup}
             disabled={cleaning || finishedCount === 0}
             translate="no"
-            className="notranslate inline-flex items-center gap-1.5 rounded-full border border-rose-300/25 bg-rose-400/[0.06] px-3 py-1.5 text-[10px] font-semibold text-rose-200 transition hover:bg-rose-400/15 disabled:cursor-not-allowed disabled:opacity-40"
+            className="notranslate text-red-200"
           >
             {cleaning ? (
               <span className="h-3 w-3 animate-spin rounded-full border-2 border-rose-300/30 border-t-rose-100" />
@@ -1710,16 +1706,16 @@ function JobMonitor({ jobs, loading, error, hasActiveJob, onRefresh, refreshing,
               <Icon name="trash" className="h-3.5 w-3.5" />
             )}
             <span>{cleaning ? "Menghapus…" : "Bersihkan Riwayat"}</span>
-          </button>
+          </MetallicButton>
         </div>
       }
     >
       {error && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-300/25 bg-rose-400/10 px-4 py-3 text-[11px] text-rose-100">
           <span>Gagal memuat job harvest: {error}</span>
-          <button type="button" onClick={onRefresh} className="font-semibold underline">
+          <MetallicButton type="button" size="sm" onClick={onRefresh}>
             Coba lagi
-          </button>
+          </MetallicButton>
         </div>
       )}
 
@@ -1911,9 +1907,9 @@ function ModerationGrid({
             Sumber data: katalog publik (approved saja) — endpoint admin belum merespons. Perubahan tetap
             dikirim ke endpoint admin.
           </span>
-          <button type="button" onClick={onRetry} className="font-semibold underline">
+          <MetallicButton type="button" size="sm" onClick={onRetry}>
             Coba admin
-          </button>
+          </MetallicButton>
         </div>
       )}
 
@@ -1923,22 +1919,20 @@ function ModerationGrid({
             const active = query.status === filter.key;
             const count = counts[filter.key] ?? 0;
             return (
-              <button
+              <MetallicButton
                 key={filter.key}
                 type="button"
+                size="sm"
                 onClick={() => onQueryChange({ status: filter.key, page: 1 })}
                 aria-pressed={active}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-all duration-300 active:scale-[0.98] ${
-                  active
-                    ? "bg-gradient-to-r from-cyan-400/20 via-sky-500/20 to-fuchsia-400/20 text-white ring-1 ring-inset ring-cyan-300/50 shadow-[0_0_24px_rgba(0,240,255,0.16)]"
-                    : "border border-white/10 bg-white/[0.025] text-slate-400 hover:border-white/25 hover:text-slate-200"
-                }`}
+                paused={!active}
+                className={active ? undefined : "opacity-60"}
               >
                 {filter.label}
                 <span className={`font-mono text-[10px] ${active ? "text-cyan-100" : "text-slate-500"}`}>
                   {count}
                 </span>
-              </button>
+              </MetallicButton>
             );
           })}
         </div>
@@ -1997,13 +1991,14 @@ function ModerationGrid({
         <div className="flex flex-col items-center gap-3 rounded-2xl border border-rose-300/25 bg-rose-400/10 px-6 py-14 text-center">
           <Icon name="alert" className="h-6 w-6 text-rose-200" />
           <p className="text-sm text-rose-100">{error}</p>
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={onRetry}
-            className="rounded-full border border-rose-300/30 px-4 py-1.5 text-[11px] font-semibold text-rose-50 transition hover:bg-rose-400/10"
+            className="text-red-100"
           >
             Coba lagi
-          </button>
+          </MetallicButton>
         </div>
       ) : references.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/10 px-6 py-14 text-center">
@@ -2015,13 +2010,14 @@ function ModerationGrid({
               : "Coba longgarkan filter atau reset untuk melihat seluruh koleksi."}
           </p>
           {meta.total > 0 && (
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={resetFilters}
-              className="mt-2 rounded-full border border-cyan-300/30 px-4 py-1.5 text-[11px] font-semibold text-cyan-100 transition hover:bg-cyan-400/10"
+              className="mt-2"
             >
               Reset Filter
-            </button>
+            </MetallicButton>
           )}
         </div>
       ) : (
@@ -2061,28 +2057,28 @@ function ModerationGrid({
           </div>
           {meta.total_pages > 1 && (
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-              <button
+              <MetallicButton
                 type="button"
+                size="sm"
                 disabled={!meta.has_prev || loading}
                 onClick={() => onQueryChange({ page: meta.page - 1 })}
-                className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-300/40 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Sebelumnya
-              </button>
+              </MetallicButton>
               <span className="notranslate font-mono text-[10px] text-slate-400" translate="no">
                 <span>Halaman </span>
                 <span>{meta.page}</span>
                 <span> dari </span>
                 <span>{meta.total_pages}</span>
               </span>
-              <button
+              <MetallicButton
                 type="button"
+                size="sm"
                 disabled={!meta.has_next || loading}
                 onClick={() => onQueryChange({ page: meta.page + 1 })}
-                className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-300/40 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Berikutnya
-              </button>
+              </MetallicButton>
               <select
                 value={query.pageSize}
                 onChange={(event) =>
@@ -2219,54 +2215,57 @@ function ReferenceCard({
         </p>
 
         <div className="mt-auto flex flex-wrap items-center gap-1 pt-1">
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={() => onStatus(item, "approved")}
             disabled={busy}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-300/25 bg-emerald-400/10 px-2 py-1.5 text-[10px] font-bold text-emerald-100 transition hover:bg-emerald-400/20 disabled:opacity-40"
+            className="flex-1"
           >
             {busy && busyAction === "approve" ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-emerald-300/30 border-t-emerald-100" /> : <Icon name="check" className="h-3 w-3" />}
             <span>Approve</span>
-          </button>
-          <button
+          </MetallicButton>
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={() => onStatus(item, "rejected")}
             disabled={busy}
-            className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border-rose-300/20 bg-rose-400/10 px-2 py-1.5 text-[10px] font-bold text-rose-100 transition hover:bg-rose-400/20 disabled:opacity-40"
+            className="flex-1 text-red-200"
           >
             {busy && busyAction === "reject" ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-rose-300/30 border-t-rose-100" /> : <Icon name="x" className="h-3 w-3" />}
             <span>Reject</span>
-          </button>
-          <button
+          </MetallicButton>
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={() => onReclassify(item)}
             disabled={busy}
             title="Re-classify AI"
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-fuchsia-300/25 bg-fuchsia-400/10 px-2 py-1.5 text-[10px] font-bold text-fuchsia-100 transition hover:bg-fuchsia-400/20 disabled:opacity-40"
           >
             {busy && busyAction === "reclassify" ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-fuchsia-300/30 border-t-fuchsia-100" /> : <Icon name="sparkles" className="h-3 w-3" />}
             <span className="hidden sm:inline">Re-Classify</span>
-          </button>
-          <button
+          </MetallicButton>
+          <MetallicButton
             type="button"
+            size="icon"
             onClick={() => onEdit(item)}
             title="Edit referensi"
             aria-label="Edit referensi"
-            className="rounded-lg border border-white/10 bg-white/[0.03] p-1.5 text-slate-300 transition hover:border-cyan-300/40 hover:text-white disabled:opacity-40"
             disabled={busy}
           >
             <Icon name="edit" className="h-3.5 w-3.5" />
-          </button>
-          <button
+          </MetallicButton>
+          <MetallicButton
             type="button"
+            size="icon"
             onClick={() => onDelete(item)}
             title="Hapus referensi"
             aria-label="Hapus referensi"
-            className="rounded-lg border border-rose-300/20 bg-rose-400/5 p-1.5 text-rose-200 transition hover:bg-rose-400/20 disabled:opacity-40"
             disabled={busy}
+            className="text-red-200"
           >
             <Icon name="trash" className="h-3.5 w-3.5" />
-          </button>
+          </MetallicButton>
         </div>
       </div>
     </article>
@@ -2356,23 +2355,22 @@ function EditReferenceModal({
       width="max-w-4xl"
       footer={
         <>
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={onClose}
             disabled={saving}
-            className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] font-semibold text-slate-300 transition hover:border-white/25 hover:text-white disabled:opacity-50"
           >
             Batal
-          </button>
-          <button
+          </MetallicButton>
+          <MetallicButton
             type="submit"
             form="reference-edit-form"
             disabled={saving}
-            className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-cyan-400/20 via-sky-500/20 to-fuchsia-400/20 px-4 py-2 text-[11px] font-bold text-white ring-1 ring-inset ring-cyan-300/40 transition hover:shadow-[0_0_30px_rgba(0,240,255,0.22)] disabled:opacity-50"
           >
             {saving ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-white" /> : <Icon name="check" className="h-3.5 w-3.5" />}
             Simpan Perubahan
-          </button>
+          </MetallicButton>
         </>
       }
     >
@@ -2452,18 +2450,19 @@ function EditReferenceModal({
               const open = openDims[dimension];
               return (
                 <div key={dimension} className="mb-2 last:mb-0">
-                  <button
+                  <MetallicButton
                     type="button"
+                    size="sm"
                     onClick={() => setOpenDims((prev) => ({ ...prev, [dimension]: !prev[dimension] }))}
                     aria-expanded={open}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-300 transition hover:bg-white/[0.04]"
+                    className="w-full"
                   >
                     <span>{DIMENSION_LABELS[dimension]}</span>
                     <span className="flex items-center gap-2 font-mono text-[10px] text-slate-500">
                       {selectedInDim} pilihan
                       <span className={`transition-transform ${open ? "rotate-90" : ""}`}>›</span>
                     </span>
-                  </button>
+                  </MetallicButton>
                   {open && (
                     <div className="grid grid-cols-1 gap-1 px-1 pb-2 sm:grid-cols-2">
                       {items.length === 0 && (
@@ -2494,19 +2493,17 @@ function EditReferenceModal({
                 <p className="mb-1 text-[10px] font-bold text-amber-200">Slug legasi / tak terklasifikasi</p>
                 <div className="flex flex-wrap gap-1">
                   {unassigned.map((slug) => (
-                    <button
+                    <MetallicButton
                       key={slug}
                       type="button"
+                      size="sm"
                       onClick={() => toggleSlug(slug)}
                       aria-pressed={allSlugs.includes(slug)}
-                      className={`rounded-full border px-2 py-0.5 text-[10px] ${
-                        allSlugs.includes(slug)
-                          ? "border-amber-200/40 bg-amber-300/20 text-amber-50"
-                          : "border-white/10 text-slate-400"
-                      }`}
+                      paused={!allSlugs.includes(slug)}
+                      className={allSlugs.includes(slug) ? undefined : "opacity-60"}
                     >
                       {slug}
-                    </button>
+                    </MetallicButton>
                   ))}
                 </div>
               </div>
@@ -2551,23 +2548,24 @@ function DeleteConfirmDialog({
       disableTranslate
       footer={
         <>
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={onClose}
             disabled={busy}
-            className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] font-semibold text-slate-300 transition hover:border-white/25 hover:text-white disabled:opacity-50"
           >
             <span>Batal</span>
-          </button>
-          <button
+          </MetallicButton>
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={onConfirm}
             disabled={busy}
-            className="inline-flex items-center gap-2 rounded-full bg-rose-400/15 px-4 py-2 text-[11px] font-bold text-rose-50 ring-1 ring-inset ring-rose-300/40 transition hover:bg-rose-400/25 disabled:opacity-50"
+            className="text-red-200"
           >
             {busy ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-rose-300/30 border-t-rose-100" /> : <Icon name="trash" className="h-3.5 w-3.5" />}
             <span>{busy ? "Menghapus…" : "Hapus Permanen"}</span>
-          </button>
+          </MetallicButton>
         </>
       }
     >
@@ -2623,13 +2621,14 @@ class PanelErrorBoundary extends Component<{ children: ReactNode }, { error: str
           <p className="mx-auto mt-1 max-w-md text-[11px] leading-relaxed text-rose-100/80">
             {this.state.error}
           </p>
-          <button
+          <MetallicButton
             type="button"
+            size="sm"
             onClick={() => this.setState({ error: null })}
-            className="mt-3 rounded-full border border-rose-300/30 px-4 py-1.5 text-[11px] font-semibold text-rose-50 transition hover:bg-rose-400/10"
+            className="mt-3 text-red-100"
           >
             <span>Coba lagi</span>
-          </button>
+          </MetallicButton>
         </div>
       );
     }
@@ -2847,18 +2846,18 @@ function ReferenceHarvesterPanelView() {
                 </>
               )}
             </span>
-            <button
+            <MetallicButton
               type="button"
+              size="sm"
               onClick={() => {
                 void loadReferences();
                 void loadJobs();
                 void loadTaxonomy();
               }}
-              className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/30 bg-cyan-400/10 px-3 py-1.5 text-[10px] font-semibold text-cyan-50 transition hover:bg-cyan-400/20"
             >
               <Icon name="refresh" className="h-3.5 w-3.5" />
               Refresh Semua
-            </button>
+            </MetallicButton>
           </div>
         </div>
         <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-cyan-400/10 blur-3xl" />
