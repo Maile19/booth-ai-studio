@@ -783,12 +783,34 @@ export default function CanvasWorkspace({ project, assets, initialPlacements, is
           <div className="flex flex-wrap items-center gap-3">
             {activeReference ? (
               <>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={activeReference.thumbnail_url || activeReference.image_url}
-                  alt={activeReference.caption_text || "Referensi aktif"}
-                  className="h-14 w-14 shrink-0 rounded-xl border border-white/10 bg-slate-950 object-cover"
-                />
+                <div className="flex shrink-0 items-start gap-2">
+                  <figure className="flex flex-col items-center gap-1">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={activeReference.thumbnail_url || activeReference.image_url}
+                      alt={activeReference.caption_text || "Referensi aktif"}
+                      title="Referensi asli — pembanding desain & warna"
+                      className="h-14 w-14 rounded-xl border border-white/10 bg-slate-950 object-cover"
+                    />
+                    <figcaption className="text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                      Referensi
+                    </figcaption>
+                  </figure>
+                  {isGeneratedBase && baseCanvasUrl && (
+                    <figure className="flex flex-col items-center gap-1">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={baseCanvasUrl}
+                        alt="Base kanvas hasil generate"
+                        title="Base kanvas hasil generate"
+                        className="h-14 w-14 rounded-xl border border-emerald-300/40 bg-slate-950 object-cover"
+                      />
+                      <figcaption className="text-[9px] font-semibold uppercase tracking-wider text-emerald-300/80">
+                        Base
+                      </figcaption>
+                    </figure>
+                  )}
+                </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate text-xs font-semibold text-slate-100">

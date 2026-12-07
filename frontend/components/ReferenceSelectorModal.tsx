@@ -485,9 +485,15 @@ export function ReferenceSelectorModal({
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#05050A]/85 via-transparent to-transparent" />
                       {applyingId === reference.id && (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#05050A]/65 px-4 text-center backdrop-blur-sm">
-                          <span className="h-5 w-5 animate-spin rounded-full border-2 border-cyan-300/30 border-t-cyan-100" />
-                          <span className="text-[11px] font-semibold text-cyan-100">
+                        <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-[#05050A]/85 px-3 py-2 backdrop-blur-sm">
+                          <img
+                            src={reference.thumbnail_url || reference.image_url}
+                            alt=""
+                            aria-hidden="true"
+                            className="h-8 w-8 shrink-0 rounded-lg border border-cyan-300/30 bg-slate-950 object-cover"
+                          />
+                          <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-cyan-300/30 border-t-cyan-100" />
+                          <span className="text-left text-[10px] font-semibold leading-snug text-cyan-100">
                             Memproses 2 tahap: membersihkan isi booth &amp; menyusun tampak depan…
                           </span>
                         </div>

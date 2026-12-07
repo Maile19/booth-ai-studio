@@ -342,3 +342,36 @@ def test_apply_reference_pass2_failure_warns_stage2(
     client, auth_headers, monkeypatch, db_path
 ):
     _run_stage_failure(client, auth_headers, monkeypatch, db_path, 2, "Tahap2")
+
+
+def test_apply_reference_text_fallback_warns_explicitly(
+    client, auth_headers, monkeypatch, db_path
+):
+    """Hasil text-only tetap generated TAPI warning mode-teks wajib muncul."""
+    monkeypatch.setattr(settings, "model_api_key", "test-key")
+
+    async def _fake_generate(**kwargs):
+        return MetaImageResult(
+            image_url="/media/projects/hasil/base.png",
+            storage_key="projects/hasil/base.png",
+            raw_payload_kind="b64_json",
+            used_text_fallback=True,
+        )
+
+    monkeypatch.setattr(meta_ai_image, "generate_empty_booth", _fake_generate)
+    suffix = uuid.uuid4().hex[:8]
+    ref = _make_reference(db_path, suffix, with_file=True)
+    project = _make_project(client, auth_headers, f"Fallback {suffix}")
+    try:
+        response = client.post(
+            f"/api/projects/{project['id']}/apply-reference",
+            json={"reference_id": ref.id},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["meta_ai_status"] == "generated"
+        assert body["base_canvas_url"] == "/media/projects/hasil/base.png"
+        assert "mode teks" in (body["meta_ai_warning"] or "")
+    finally:
+        _cleanup_project_and_refs(client, auth_headers, db_path, project["id"], [ref.id])

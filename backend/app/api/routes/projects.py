@@ -280,11 +280,20 @@ async def apply_reference(
     await db.commit()
     await db.refresh(project)
     logger.info(
-        "apply-reference generated | project=%s | ref=%s | base=%s | %dms",
+        "apply-reference generated | project=%s | ref=%s | base=%s | %dms | text_fallback=%s",
         project_id, reference.id, result.storage_key, result.render_time_ms,
+        result.used_text_fallback,
+    )
+    # Fallback text-only TIDAK BOLEH silent: beri warning eksplisit.
+    warning = (
+        "Mode gambar referensi tidak didukung endpoint — menggunakan mode teks "
+        "(hasil mungkin menyimpang dari referensi)."
+        if result.used_text_fallback
+        else None
     )
     return await _detail(
         status="generated",
+        warning=warning,
         ref_url_override=reference.image_url,
     )
 
