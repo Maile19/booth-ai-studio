@@ -120,9 +120,16 @@ def test_admin_references_200_canonical_shape(client, admin_headers):
     response = client.get("/api/admin/references?limit=200", headers=admin_headers)
     assert response.status_code == 200, response.text
     data = response.json()
-    assert isinstance(data, list)
-    assert len(data) >= 3
-    for item in data:
+    assert isinstance(data, dict)
+    assert data["total"] >= 3
+    assert data["page"] == 1
+    assert data["page_size"] == 200
+    assert data["total_pages"] >= 1
+    assert data["has_prev"] is False
+    assert set(data["counts"]) == {"all", "pending", "approved", "rejected"}
+    assert data["counts"]["all"] >= 3
+    assert len(data["items"]) >= 3
+    for item in data["items"]:
         assert item["category_slug"]
         assert isinstance(item["category_slugs"], list)
         assert item["thumbnail_url"]
@@ -130,21 +137,134 @@ def test_admin_references_200_canonical_shape(client, admin_headers):
 
 
 def test_admin_references_filters_and_pagination(client, admin_headers):
-    all_items = client.get("/api/admin/references?limit=200", headers=admin_headers).json()
-    assert len(all_items) >= 3
+    all_data = client.get("/api/admin/references?limit=200", headers=admin_headers).json()
+    assert all_data["total"] >= 3
 
     approved = client.get("/api/admin/references?status=approved", headers=admin_headers).json()
-    assert len(approved) == len(all_items)
+    assert approved["total"] == all_data["total"]
     pending = client.get("/api/admin/references?status=pending", headers=admin_headers).json()
-    assert pending == []
+    assert pending["items"] == []
+    assert pending["total"] == 0
 
     searched = client.get("/api/admin/references?q=teknis", headers=admin_headers).json()
-    assert len(searched) >= 3
+    assert searched["total"] >= 3
 
     page_two = client.get(
         "/api/admin/references?limit=2&page=2", headers=admin_headers
     ).json()
-    assert 0 < len(page_two) <= 2
+    assert 0 < len(page_two["items"]) <= 2
+    assert page_two["page"] == 2
+    assert page_two["has_prev"] is True
+
+
+@pytest.fixture
+def bulk_marker_rows(db_path):
+    """65 baris caption unik untuk uji slicing multi-halaman (>60)."""
+    engine = create_engine(f"sqlite:///{db_path}", future=True)
+    marker = f"pagetest-{uuid.uuid4().hex[:8]}"
+    now = datetime.utcnow()
+    with Session(engine) as session:
+        for index in range(65):
+            session.add(
+                CuratedReference(
+                    id=f"{marker}-{index:03d}",
+                    image_url=f"/media/refs/{marker}-{index}.png",
+                    category_slug="eco_wood",
+                    style_tags='["eco_wood"]',
+                    color_palette="[]",
+                    resolution="800x600",
+                    caption_text=f"{marker} booth {index}",
+                    status="approved",
+                    used_for_training=False,
+                    category_slugs='["eco_wood"]',
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        session.commit()
+    try:
+        yield marker
+    finally:
+        with Session(engine) as session:
+            session.execute(
+                delete(CuratedReference).where(CuratedReference.caption_text.like(f"{marker}%"))
+            )
+            session.commit()
+        engine.dispose()
+
+
+def test_admin_references_multi_page_slicing_over_60(client, admin_headers, bulk_marker_rows):
+    """65 baris marker: 3 halaman limit=25 tanpa overlap/duplikat/lompat."""
+    seen: list[str] = []
+    for page in (1, 2, 3):
+        data = client.get(
+            f"/api/admin/references?q={bulk_marker_rows}&limit=25&page={page}",
+            headers=admin_headers,
+        ).json()
+        assert data["total"] == 65
+        assert data["total_pages"] == 3
+        seen.extend(item["id"] for item in data["items"])
+    assert len(seen) == 65
+    assert len(set(seen)) == 65
+    first = client.get(
+        f"/api/admin/references?q={bulk_marker_rows}&limit=25&page=1", headers=admin_headers
+    ).json()
+    assert first["has_prev"] is False
+    assert first["has_next"] is True
+    last = client.get(
+        f"/api/admin/references?q={bulk_marker_rows}&limit=25&page=3", headers=admin_headers
+    ).json()
+    assert len(last["items"]) == 15
+    assert last["has_next"] is False
+    assert last["has_prev"] is True
+
+
+def test_admin_references_deterministic_order_same_second(client, admin_headers, bulk_marker_rows):
+    """Baris satu detik sama: urutan identik lintas request (tie-break id DESC)."""
+    first = client.get(
+        f"/api/admin/references?q={bulk_marker_rows}&limit=65", headers=admin_headers
+    ).json()["items"]
+    second = client.get(
+        f"/api/admin/references?q={bulk_marker_rows}&limit=65", headers=admin_headers
+    ).json()["items"]
+    assert [item["id"] for item in first] == [item["id"] for item in second]
+    assert [item["id"] for item in first] == sorted(
+        (item["id"] for item in first), reverse=True
+    )
+
+
+def test_admin_references_global_counts_stable_across_pages(client, admin_headers):
+    """counts global konsisten di halaman mana pun; total mengikuti filter."""
+    page_one = client.get("/api/admin/references?limit=2&page=1", headers=admin_headers).json()
+    page_two = client.get("/api/admin/references?limit=2&page=2", headers=admin_headers).json()
+    assert page_one["counts"] == page_two["counts"]
+    assert page_one["counts"]["all"] == page_one["total"]
+    filtered = client.get(
+        "/api/admin/references?status=approved&limit=2", headers=admin_headers
+    ).json()
+    assert filtered["total"] == filtered["counts"]["approved"]
+
+
+def test_admin_references_empty_result_meta(client, admin_headers):
+    """Filter tanpa hasil: items kosong + metadata nol yang bersih."""
+    data = client.get(
+        "/api/admin/references?q=zzz-tidak-ada-kecocokan-zzz", headers=admin_headers
+    ).json()
+    assert data["items"] == []
+    assert data["total"] == 0
+    assert data["total_pages"] == 0
+    assert data["has_next"] is False
+    assert data["has_prev"] is False
+
+
+def test_admin_references_out_of_range_page(client, admin_headers):
+    """Halaman jauh: items kosong tetapi total/counts tetap akurat."""
+    data = client.get("/api/admin/references?limit=10&page=9999", headers=admin_headers).json()
+    assert data["items"] == []
+    assert data["total"] >= 3
+    assert data["page"] == 9999
+    assert data["has_next"] is False
+    assert data["has_prev"] is True
 
 
 def test_admin_patch_category_slugs_list_json_and_canonical_slug(

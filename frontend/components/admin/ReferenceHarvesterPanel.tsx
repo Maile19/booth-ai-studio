@@ -81,6 +81,64 @@ type RefFeed = {
   limit?: number;
 };
 
+/** Query paginasi + filter server-side untuk grid moderasi admin. */
+type RefsQuery = {
+  status: StatusFilter;
+  style: string;
+  q: string;
+  page: number;
+  pageSize: number;
+};
+
+type RefsCounts = {
+  all: number;
+  pending: number;
+  approved: number;
+  rejected: number;
+};
+
+type RefsMeta = {
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  has_next: boolean;
+  has_prev: boolean;
+  counts: RefsCounts;
+};
+
+/** Envelope GET /admin/references (menggantikan array telanjang legacy). */
+type AdminRefsEnvelope = {
+  items: RawReference[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  has_next: boolean;
+  has_prev: boolean;
+  counts: RefsCounts;
+};
+
+const DEFAULT_REFS_QUERY: RefsQuery = {
+  status: "all",
+  style: "",
+  q: "",
+  page: 1,
+  pageSize: 24,
+};
+
+const EMPTY_REFS_META: RefsMeta = {
+  total: 0,
+  page: 1,
+  page_size: 24,
+  total_pages: 0,
+  has_next: false,
+  has_prev: false,
+  counts: { all: 0, pending: 0, approved: 0, rejected: 0 },
+};
+
+const PAGE_SIZE_OPTIONS = [24, 48, 60] as const;
+
 type HarvestJob = {
   id: string;
   type: string;
@@ -272,15 +330,6 @@ function normalizeReference(raw: RawReference): AdminReference {
   };
 }
 
-/** Menerjemahkan patch form (category_slugs JSON string) ke bentuk AdminReference. */
-function normalizePatch(patch: ReferencePatch): Partial<AdminReference> {
-  const { category_slugs, ...rest } = patch;
-  return {
-    ...rest,
-    ...(category_slugs !== undefined ? { category_slugs: asStringArray(category_slugs) } : {}),
-  };
-}
-
 function errorMessage(err: unknown): string {
   if (err instanceof Error && err.message) return err.message;
   if (typeof err === "string" && err) return err;
@@ -343,11 +392,6 @@ function referenceCategories(
     new Set([...(ref.category_slugs ?? []), ref.category_slug].filter(Boolean)),
   );
   return slugs.map((slug) => resolveCategory(slug, taxonomy));
-}
-
-function hasStyleSlug(ref: AdminReference, slug: string): boolean {
-  const candidates = new Set([...(ref.category_slugs ?? []), ref.category_slug].filter(Boolean));
-  return candidates.has(slug);
 }
 
 function isActiveJob(job: HarvestJob): boolean {
@@ -633,6 +677,8 @@ function ToastStack({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: nu
 
 function useReferenceConsole() {
   const [references, setReferences] = useState<AdminReference[]>([]);
+  const [refsQuery, setRefsQuery] = useState<RefsQuery>(DEFAULT_REFS_QUERY);
+  const [refsMeta, setRefsMeta] = useState<RefsMeta>(EMPTY_REFS_META);
   const [taxonomy, setTaxonomy] = useState<TaxonomyData>({});
   const [jobs, setJobs] = useState<HarvestJob[]>([]);
   const [dataSource, setDataSource] = useState<"admin" | "public" | "none">("admin");
@@ -657,14 +703,47 @@ function useReferenceConsole() {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
   }, []);
 
-  const loadReferences = useCallback(async () => {
+  const loadReferences = useCallback(async (
+    overrides: Partial<RefsQuery> = {},
+  ): Promise<{ meta: RefsMeta; itemCount: number }> => {
+    const next: RefsQuery = { ...refsQuery, ...overrides };
     setLoadingRefs(true);
     try {
-      let rows: RawReference[];
-      let source: "admin" | "public" = "admin";
+      const params = new URLSearchParams({
+        page: String(next.page),
+        limit: String(next.pageSize),
+      });
+      if (next.status !== "all") params.set("status", next.status);
+      if (next.style) params.set("style", next.style);
+      if (next.q) params.set("q", next.q);
       try {
-        const admin = await apiGet<RawReference[] | null>("/admin/references", { silent401: true });
-        rows = Array.isArray(admin) ? admin : [];
+        const envelope = await apiGet<AdminRefsEnvelope | RawReference[] | null>(
+          `/admin/references?${params.toString()}`,
+          { silent401: true },
+        );
+        const rows: RawReference[] = Array.isArray(envelope)
+          ? envelope
+          : Array.isArray(envelope?.items)
+            ? envelope.items
+            : [];
+        const meta: RefsMeta = !envelope || Array.isArray(envelope)
+          ? { ...EMPTY_REFS_META, total: rows.length, page_size: next.pageSize }
+          : {
+              total: envelope.total ?? rows.length,
+              page: envelope.page ?? next.page,
+              page_size: envelope.page_size ?? next.pageSize,
+              total_pages: envelope.total_pages ?? 0,
+              has_next: envelope.has_next ?? false,
+              has_prev: envelope.has_prev ?? false,
+              counts: envelope.counts ?? EMPTY_REFS_META.counts,
+            };
+        const items = rows.map(normalizeReference).filter((ref) => Boolean(ref.id));
+        setReferences(items);
+        setRefsMeta(meta);
+        setRefsQuery(next);
+        setDataSource("admin");
+        setRefsError(null);
+        return { meta, itemCount: items.length };
       } catch (err) {
         // Sesi kedaluwarsa: arahkan ke login, jangan tampilkan katalog publik
         // sekilas sebelum navigasi pergi.
@@ -672,23 +751,40 @@ function useReferenceConsole() {
           requireLogin(err);
           throw err;
         }
-        // Fallback: katalog publik hanya berisi approved, tapi membawa
-        // category_slugs / lighting / blueprint yang hilang di skema admin legacy.
-        const feed = await apiGet<RefFeed>("/references?limit=100");
-        rows = Array.isArray(feed?.items) ? feed.items : [];
-        source = "public";
+        // Fallback: katalog publik hanya berisi approved (satu halaman).
+        const feed = await apiGet<RefFeed>("/references?limit=100&page=1");
+        const rows = Array.isArray(feed?.items) ? feed.items : [];
+        const items = rows.map(normalizeReference).filter((ref) => Boolean(ref.id));
+        const meta: RefsMeta = {
+          ...EMPTY_REFS_META,
+          total: feed?.total ?? items.length,
+          page: 1,
+          page_size: 100,
+          total_pages: 1,
+          counts: {
+            all: items.length,
+            pending: 0,
+            approved: items.length,
+            rejected: 0,
+          },
+        };
+        setReferences(items);
+        setRefsMeta(meta);
+        setRefsQuery({ ...next, page: 1 });
+        setDataSource("public");
+        setRefsError(null);
+        return { meta, itemCount: items.length };
       }
-      setReferences(rows.map(normalizeReference).filter((ref) => Boolean(ref.id)));
-      setDataSource(source);
-      setRefsError(null);
     } catch (err) {
       setReferences([]);
+      setRefsMeta(EMPTY_REFS_META);
       setDataSource("none");
       setRefsError(errorMessage(err));
+      return { meta: EMPTY_REFS_META, itemCount: 0 };
     } finally {
       setLoadingRefs(false);
     }
-  }, []);
+  }, [refsQuery]);
 
   const loadJobs = useCallback(async () => {
     setLoadingJobs(true);
@@ -725,17 +821,12 @@ function useReferenceConsole() {
     void loadTaxonomy();
   }, [loadReferences, loadJobs, loadTaxonomy]);
 
-  const updateReference = useCallback((id: string, patch: Partial<AdminReference>) => {
-    setReferences((prev) =>
-      prev.map((ref) => (ref.id === id ? normalizeReference({ ...ref, ...patch }) : ref)),
-    );
-  }, []);
-
   const setStatus = useCallback(
     async (ref: AdminReference, status: ReferenceStatus) => {
       try {
         await apiSend<AdminReference>("PATCH", `/admin/references/${ref.id}`, { status });
-        updateReference(ref.id, { status });
+        // Status bisa memindahkan item keluar filter aktif → muat ulang halaman + total.
+        await loadReferences();
         pushToast(
           "success",
           "Status diperbarui",
@@ -745,7 +836,7 @@ function useReferenceConsole() {
         pushToast("error", "Gagal memperbarui status", errorMessage(err));
       }
     },
-    [pushToast, updateReference],
+    [pushToast, loadReferences],
   );
 
   const reclassify = useCallback(
@@ -758,13 +849,13 @@ function useReferenceConsole() {
         const nextStatus = result?.status === "rejected" || result?.status === "pending"
           ? result.status
           : "approved";
-        updateReference(ref.id, { status: nextStatus });
+        await loadReferences();
         pushToast("success", "Re-classify dijalankan", `Status referensi → ${STATUS_STYLES[nextStatus].label}`);
       } catch (err) {
         pushToast("error", "Gagal re-classify", errorMessage(err));
       }
     },
-    [pushToast, updateReference],
+    [pushToast, loadReferences],
   );
 
   const deleteReference = useCallback(
@@ -772,14 +863,18 @@ function useReferenceConsole() {
     async (ref: AdminReference): Promise<string | null> => {
       try {
         await apiDelete(`/admin/references/${ref.id}`);
-        setReferences((prev) => prev.filter((item) => item.id !== ref.id));
+        const { itemCount, meta } = await loadReferences();
+        if (itemCount === 0 && meta.page > 1) {
+          // Item terakhir di halaman final dihapus → mundur satu halaman.
+          await loadReferences({ page: meta.page - 1 });
+        }
         pushToast("success", "Referensi dihapus", ref.caption_text || "Item telah dihapus permanen.");
         return null;
       } catch (err) {
         return errorMessage(err);
       }
     },
-    [pushToast],
+    [pushToast, loadReferences],
   );
 
   const saveReference = useCallback(
@@ -787,13 +882,13 @@ function useReferenceConsole() {
       try {
         const saved = await apiSend<AdminReference | null>("PATCH", `/admin/references/${id}`, patch);
         if (!saved) throw new Error("Respons kosong dari server");
-        updateReference(id, normalizePatch(patch));
+        await loadReferences();
         return { ok: true };
       } catch (err) {
         return { ok: false, error: errorMessage(err) };
       }
     },
-    [updateReference],
+    [loadReferences],
   );
 
   const uploadFiles = useCallback(
@@ -858,7 +953,8 @@ function useReferenceConsole() {
 
       onResults?.(results);
       if (succeeded > 0) {
-        await loadReferences();
+        // Upload baru muncul paling atas (created_at DESC) → kembali ke halaman 1.
+        await loadReferences({ page: 1 });
       }
       if (failures.length > 0) {
         throw new Error(
@@ -896,6 +992,8 @@ function useReferenceConsole() {
 
   return {
     references,
+    refsQuery,
+    refsMeta,
     taxonomy,
     jobs,
     dataSource,
@@ -1715,6 +1813,9 @@ function JobCard({ job }: { job: HarvestJob }) {
 
 type ModerationGridProps = {
   references: AdminReference[];
+  query: RefsQuery;
+  meta: RefsMeta;
+  onQueryChange: (patch: Partial<RefsQuery>) => void;
   taxonomy: TaxonomyData;
   taxonomyLoading: boolean;
   taxonomyError: string | null;
@@ -1732,6 +1833,9 @@ type ModerationGridProps = {
 
 function ModerationGrid({
   references,
+  query,
+  meta,
+  onQueryChange,
   taxonomy,
   taxonomyLoading,
   taxonomyError,
@@ -1746,53 +1850,24 @@ function ModerationGrid({
   busyId,
   busyAction,
 }: ModerationGridProps) {
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [styleFilter, setStyleFilter] = useState("");
-  const [queryInput, setQueryInput] = useState("");
-  const [query, setQuery] = useState("");
+  const [queryInput, setQueryInput] = useState(query.q);
+  const counts = meta.counts;
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setQuery(queryInput.trim()), 250);
+    const timer = window.setTimeout(() => {
+      const trimmed = queryInput.trim();
+      if (trimmed !== query.q) onQueryChange({ q: trimmed, page: 1 });
+    }, 250);
     return () => window.clearTimeout(timer);
-  }, [queryInput]);
-
-  const counts = useMemo(() => {
-    return {
-      all: references.length,
-      pending: references.filter((ref) => ref.status === "pending").length,
-      approved: references.filter((ref) => ref.status === "approved").length,
-      rejected: references.filter((ref) => ref.status === "rejected").length,
-    };
-  }, [references]);
-
-  const filtered = useMemo(() => {
-    const needle = query.toLowerCase();
-    return references.filter((ref) => {
-      if (statusFilter !== "all" && ref.status !== statusFilter) return false;
-      if (styleFilter && !hasStyleSlug(ref, styleFilter)) return false;
-      if (!needle) return true;
-      const haystack = [
-        ref.caption_text,
-        ref.lighting_profile,
-        ref.prompt_blueprint,
-        ref.source_url,
-        ref.category_slug,
-        ...(ref.category_slugs ?? []),
-        ...(ref.style_tags ?? []),
-      ]
-        .filter((value): value is string => Boolean(value))
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(needle);
-    });
-  }, [references, statusFilter, styleFilter, query]);
+  }, [queryInput, query.q, onQueryChange]);
 
   const resetFilters = () => {
-    setStatusFilter("all");
-    setStyleFilter("");
     setQueryInput("");
-    setQuery("");
+    onQueryChange({ status: "all", style: "", q: "", page: 1 });
   };
+
+  const rangeStart = meta.total === 0 ? 0 : (meta.page - 1) * meta.page_size + 1;
+  const rangeEnd = Math.min(meta.page * meta.page_size, meta.total);
 
   return (
     <SectionCard
@@ -1805,9 +1880,9 @@ function ModerationGrid({
             className="notranslate rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 font-mono text-[10px] text-slate-400"
             translate="no"
           >
-            <span>{filtered.length}</span>
-            <span> / </span>
             <span>{references.length}</span>
+            <span> / </span>
+            <span>{meta.total}</span>
           </span>
         </div>
       }
@@ -1827,13 +1902,13 @@ function ModerationGrid({
       <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap gap-1.5">
           {STATUS_FILTERS.map((filter) => {
-            const active = statusFilter === filter.key;
-            const count = counts[filter.key];
+            const active = query.status === filter.key;
+            const count = counts[filter.key] ?? 0;
             return (
               <button
                 key={filter.key}
                 type="button"
-                onClick={() => setStatusFilter(filter.key)}
+                onClick={() => onQueryChange({ status: filter.key, page: 1 })}
                 aria-pressed={active}
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-all duration-300 active:scale-[0.98] ${
                   active
@@ -1852,8 +1927,8 @@ function ModerationGrid({
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <select
-            value={styleFilter}
-            onChange={(event) => setStyleFilter(event.target.value)}
+            value={query.style}
+            onChange={(event) => onQueryChange({ style: event.target.value, page: 1 })}
             aria-label="Filter style"
             className="w-full truncate rounded-xl border border-white/10 bg-[#0B0E18] px-3 py-2 text-[11px] text-slate-100 outline-none transition focus:border-cyan-300/60 sm:w-56"
           >
@@ -1912,16 +1987,16 @@ function ModerationGrid({
             Coba lagi
           </button>
         </div>
-      ) : filtered.length === 0 ? (
+      ) : references.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-white/10 px-6 py-14 text-center">
           <div className="text-3xl text-slate-600">◇</div>
           <p className="text-sm font-semibold text-slate-200">Tidak ada referensi dengan filter ini</p>
           <p className="max-w-sm text-[11px] leading-relaxed text-slate-500">
-            {references.length === 0
+            {meta.total === 0
               ? "Galeri masih kosong. Mulai panen dari control deck di atas."
               : "Coba longgarkan filter atau reset untuk melihat seluruh koleksi."}
           </p>
-          {references.length > 0 && (
+          {meta.total > 0 && (
             <button
               type="button"
               onClick={resetFilters}
@@ -1934,7 +2009,7 @@ function ModerationGrid({
       ) : (
         <>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {filtered.map((ref) => (
+            {references.map((ref) => (
               <ReferenceCard
                 key={ref.id}
                 item={ref}
@@ -1951,14 +2026,61 @@ function ModerationGrid({
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3 text-[10px] text-slate-500">
             <span className="notranslate" translate="no">
               <span>Menampilkan </span>
-              <span>{filtered.length}</span>
-              <span> dari </span>
-              <span>{references.length}</span>
-              <span> referensi</span>
-              {references.length > 100 ? <span> · batas katalog publik 100</span> : null}
+              {meta.total === 0 ? (
+                <span>0 dari 0 referensi</span>
+              ) : (
+                <>
+                  <span>{rangeStart}</span>
+                  <span>–</span>
+                  <span>{rangeEnd}</span>
+                  <span> dari </span>
+                  <span>{meta.total}</span>
+                  <span> referensi</span>
+                </>
+              )}
             </span>
             <span className="font-mono uppercase tracking-wider text-slate-600">Material You · Neon</span>
           </div>
+          {meta.total_pages > 1 && (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                disabled={!meta.has_prev || loading}
+                onClick={() => onQueryChange({ page: meta.page - 1 })}
+                className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-300/40 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Sebelumnya
+              </button>
+              <span className="notranslate font-mono text-[10px] text-slate-400" translate="no">
+                <span>Halaman </span>
+                <span>{meta.page}</span>
+                <span> dari </span>
+                <span>{meta.total_pages}</span>
+              </span>
+              <button
+                type="button"
+                disabled={!meta.has_next || loading}
+                onClick={() => onQueryChange({ page: meta.page + 1 })}
+                className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-cyan-300/40 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Berikutnya
+              </button>
+              <select
+                value={query.pageSize}
+                onChange={(event) =>
+                  onQueryChange({ pageSize: Number(event.target.value) || 24, page: 1 })
+                }
+                aria-label="Jumlah per halaman"
+                className="rounded-full border border-white/10 bg-[#0B0E18] px-3 py-1.5 text-[11px] text-slate-200 outline-none transition focus:border-cyan-300/60"
+              >
+                {PAGE_SIZE_OPTIONS.map((size) => (
+                  <option key={size} value={size}>
+                    {size} / halaman
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </>
       )}
     </SectionCard>
@@ -2497,6 +2619,8 @@ function ReferenceHarvesterPanelView() {
   const consoleState = useReferenceConsole();
   const {
     references,
+    refsQuery,
+    refsMeta,
     taxonomy,
     jobs,
     dataSource,
@@ -2575,6 +2699,13 @@ function ReferenceHarvesterPanelView() {
       }
     },
     [consoleState, uploadFiles],
+  );
+
+  const handleRefsQuery = useCallback(
+    (patch: Partial<RefsQuery>) => {
+      void loadReferences(patch);
+    },
+    [loadReferences],
   );
 
   const handleStatus = useCallback(
@@ -2672,7 +2803,7 @@ function ReferenceHarvesterPanelView() {
               className="notranslate rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[10px] text-slate-300"
               translate="no"
             >
-              <span>{loadingRefs ? "…" : references.length}</span>
+              <span>{loadingRefs ? "…" : refsMeta.total}</span>
               <span> referensi</span>
             </span>
             <span
@@ -2738,6 +2869,9 @@ function ReferenceHarvesterPanelView() {
 
       <ModerationGrid
         references={references}
+        query={refsQuery}
+        meta={refsMeta}
+        onQueryChange={handleRefsQuery}
         taxonomy={taxonomy}
         taxonomyLoading={taxonomyLoading}
         taxonomyError={taxonomyError}

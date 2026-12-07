@@ -15,6 +15,8 @@ export default function ReferencesPage() {
   }>({ category_slug: "", style_tag: null, q: "", page: 1, limit: 60 });
   const [data, setData] = useState<RefFeed | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
     async function fetchData() {
@@ -30,6 +32,7 @@ export default function ReferencesPage() {
             }),
         );
         setData(data);
+        setPage(1);
         setError(null);
       } catch {
         setError("Gagal memuat referensi");
@@ -37,6 +40,31 @@ export default function ReferencesPage() {
     }
     void fetchData();
   }, [filters]);
+
+  async function loadMore() {
+    if (loadingMore || !data) return;
+    setLoadingMore(true);
+    try {
+      const next = await apiGet<RefFeed>(
+        "/references?" +
+          new URLSearchParams({
+            category_slug: filters.category_slug,
+            style_tag: filters.style_tag || "",
+            q: filters.q || "",
+            page: String(page + 1),
+            limit: String(filters.limit),
+          }),
+      );
+      const seen = new Set(data.items.map((item) => item.id));
+      const fresh = (next.items ?? []).filter((item) => !seen.has(item.id));
+      setData({ ...next, items: [...data.items, ...fresh] });
+      setPage(page + 1);
+    } catch {
+      setError("Gagal memuat referensi");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   if (error) return <div className="p-4 text-red-300">Error loading references</div>;
   if (!data) return <div className="p-4 text-slate-400">Loading references...</div>;
@@ -86,6 +114,19 @@ export default function ReferencesPage() {
       </div>
 
       {total === 0 && <p className="mt-4 text-slate-500">Tidak ada referensi sesuai filter</p>}
+
+      {items.length < total && (
+        <div className="mt-4 flex justify-center">
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={() => void loadMore()}
+            className="rounded-full border border-sky-700 px-5 py-1.5 text-xs text-sky-300 hover:bg-sky-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {loadingMore ? "Memuat…" : `Muat Lebih Banyak (${items.length} dari ${total})`}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

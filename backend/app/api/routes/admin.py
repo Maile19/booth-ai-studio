@@ -74,7 +74,7 @@ async def _primary_style_slug(db: AsyncSession, slugs: list[str]) -> str | None:
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(get_current_admin)])
 
-@router.get("/references", response_model=List[Reference])
+@router.get("/references")
 async def get_references(
     db: AsyncSession = Depends(get_db),
     status: Optional[str] = Query(default=None, max_length=20),
@@ -85,11 +85,14 @@ async def get_references(
     offset: int = Query(default=0, ge=0),
     page: Optional[int] = Query(default=None, ge=1),
 ):
-    """Daftar referensi untuk moderasi, filter status/style/q & paginasi.
+    """Daftar referensi untuk moderasi: filter server-side + paginasi + total akurat.
 
-    Mengembalikan list penuh yang ter-enrich (category_slugs parsed, thumbnail
-    fallback, updated_at). Tidak memakai Literal kategori lama, sehingga 60+ baris
-    dengan slug canonical tidak lagi 500.
+    Mengembalikan envelope `{items, total, page, page_size, total_pages,
+    has_next, has_prev, counts}`. `items` adalah list penuh yang ter-enrich
+    (category_slugs parsed, thumbnail fallback, updated_at). `total`
+    mengikuti filter aktif; `counts` adalah total global per status dari DB.
+    Urutan deterministik (`created_at DESC, id DESC`) agar ingest cepat
+    dalam satu detik yang sama tidak duplikat/lompat antar halaman.
     """
     filters: list[Any] = []
     normalized_status = (status or "").strip().lower()
@@ -131,18 +134,53 @@ async def get_references(
             )
         )
 
-    if page and page > 1:
-        offset = (page - 1) * limit
+    page_size = max(1, limit)
+    current_page = page if page and page >= 1 else (offset // page_size + 1)
+    current_offset = (current_page - 1) * page_size if page else offset
 
-    stmt = select(CuratedReference)
+    base_stmt = select(CuratedReference)
     if filters:
-        stmt = stmt.where(*filters)
+        base_stmt = base_stmt.where(*filters)
+    total = (
+        await db.scalar(select(func.count()).select_from(base_stmt.subquery()))
+        or 0
+    )
     rows = (
         await db.scalars(
-            stmt.order_by(CuratedReference.created_at.desc()).offset(offset).limit(limit)
+            base_stmt.order_by(
+                CuratedReference.created_at.desc(), CuratedReference.id.desc()
+            )
+            .offset(current_offset)
+            .limit(page_size)
         )
     ).all()
-    return [_to_reference(row) for row in rows]
+
+    status_rows = (
+        await db.execute(
+            select(CuratedReference.status, func.count(CuratedReference.id)).group_by(
+                CuratedReference.status
+            )
+        )
+    ).all()
+    by_status = {str(status_value): int(count) for status_value, count in status_rows}
+    counts = {
+        "all": int(sum(by_status.values())),
+        "pending": int(by_status.get("pending", 0)),
+        "approved": int(by_status.get("approved", 0)),
+        "rejected": int(by_status.get("rejected", 0)),
+    }
+
+    total_pages = (total + page_size - 1) // page_size if total > 0 else 0
+    return {
+        "items": [_to_reference(row).model_dump(mode="json") for row in rows],
+        "total": total,
+        "page": current_page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+        "has_next": current_page < total_pages,
+        "has_prev": current_page > 1 and total_pages > 0,
+        "counts": counts,
+    }
 
 
 @router.post(

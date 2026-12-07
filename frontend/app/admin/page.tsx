@@ -99,9 +99,9 @@ function ReferencesTab() {
   const [refs, setRefs] = useState<ReferenceItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    apiGet<ReferenceItem[]>("/admin/references")
+    apiGet<ReferenceItem[] | { items?: ReferenceItem[] }>("/admin/references")
       .then((data) => {
-        setRefs(data);
+        setRefs(Array.isArray(data) ? data : (data?.items ?? []));
         setError(null);
       })
       .catch((err: unknown) => {
