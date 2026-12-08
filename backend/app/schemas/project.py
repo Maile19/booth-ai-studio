@@ -97,3 +97,24 @@ class ProjectDetail(ProjectRead):
     meta_ai_status: str | None = None
     # Peringatan ringkas Bahasa Indonesia untuk toast frontend (None bila OK).
     meta_ai_warning: str | None = None
+
+
+class ViewRenderPayload(BaseModel):
+    """Payload POST /projects/{id}/views/{view}/render."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    prompt: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Catatan kustom user untuk AI pada view ini (opsional)",
+    )
+
+
+class ViewRenderResult(BaseModel):
+    """Hasil render per-view (selalu HTTP 200; gagal = ok False, tanpa tulis)."""
+
+    ok: bool
+    view: str
+    error: str | None = None
+    views: dict | None = None
+    base_canvas_url: str | None = None

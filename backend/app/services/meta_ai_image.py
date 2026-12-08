@@ -792,9 +792,13 @@ async def _run_single_pass(
 
 
 async def _persist_canvas(
-    *, project_id: str, image_bytes: bytes
+    *, project_id: str, image_bytes: bytes, key_prefix: str | None = None
 ) -> tuple[str, str, int | None, int | None]:
-    """Simpan kanvas PNG ke storage proyek; kembalikan (url, key, w, h)."""
+    """Simpan kanvas PNG ke storage proyek; kembalikan (url, key, w, h).
+
+    `key_prefix=None` = perilaku lama (`base_canvas/`); render per-view
+    memakai prefix `views/{view}/` agar terpisah dari kanvas master.
+    """
     try:
         width: int | None = None
         height: int | None = None
@@ -804,7 +808,8 @@ async def _persist_canvas(
     except Exception:  # noqa: BLE001 - dimensi hanya metadata; magic sudah lolos
         width, height = None, None
     storage = get_storage()
-    key = f"projects/{project_id}/base_canvas/{uuid.uuid4().hex}.png"
+    folder = key_prefix or f"projects/{project_id}/base_canvas"
+    key = f"{folder}/{uuid.uuid4().hex}.png"
     image_url = await storage.save(key, image_bytes, "image/png")
     return image_url, key, width, height
 
@@ -1074,4 +1079,186 @@ async def generate_empty_booth(
         render_time_ms=elapsed_ms,
         used_text_fallback=used_text_fallback,
         partial_pass1_fallback=partial_pass1_fallback,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Render per-view multi-viewport (POST /projects/{id}/views/{view}/render).
+#
+# Satu-pass `/images/edits` dengan N gambar referensi (semua view yang sudah
+# `rendered`, master TERLEBIH DULU) + instruksi kamera per sudut. Konsistensi
+# arsitektur/material/pencahayaan diwariskan dari gambar referensi — prompt
+# TIDAK menyuntik metadata katalog (aturan yang sama dengan preprocessing).
+# ---------------------------------------------------------------------------
+
+# Instruksi kamera natural per sudut pandang target.
+VIEW_RENDER_CAMERA: dict[str, str] = {
+    "front": "a straight-on eye-level front elevation",
+    "angle": "a three-quarter corner perspective view at eye level, showing the front and one open side",
+    "side": "a straight-on eye-level lateral side elevation",
+    "top": "a clean orthographic bird's-eye top-down floorplan view of the empty booth shell",
+}
+
+# Batas panjang catatan kustom user per view (prompt AI + penyimpanan state).
+MAX_VIEW_PROMPT_CHARS = 1000
+
+
+def sanitize_view_prompt(prompt: str | None) -> str:
+    """Rapikan catatan kustom user: strip, padatkan spasi, batasi 1000 char."""
+    if not prompt or not isinstance(prompt, str):
+        return ""
+    collapsed = " ".join(prompt.split())
+    return collapsed[:MAX_VIEW_PROMPT_CHARS]
+
+
+def build_view_render_prompt(
+    *,
+    view: str,
+    booth_width_cm: int,
+    booth_length_cm: int,
+    booth_height_cm: int,
+    booth_type: str,
+    custom_prompt: str | None = None,
+    ref_count: int = 1,
+) -> str:
+    """Prompt render per-view: N referensi -> satu sudut kamera target.
+
+    Gambar PERTAMA adalah view master (otoritas warna/material/arsitektur).
+    `custom_prompt` (catatan user per view, opsional) ditempel apa adanya
+    setelah dibersihkan — tanpa injeksi metadata katalog apa pun.
+    """
+    if view not in VIEW_RENDER_CAMERA:
+        raise MetaAIError(f"view render tidak dikenal: {view!r}")
+    spatial = BOOTH_TYPE_SPATIAL.get(
+        (booth_type or "").strip().lower(),
+        BOOTH_TYPE_SPATIAL["inline"],
+    )
+    specs = (
+        f"{int(booth_width_cm)}cm wide x {int(booth_length_cm)}cm "
+        f"deep x {int(booth_height_cm)}cm high, {spatial}"
+    )
+    count = max(1, int(ref_count))
+    if count == 1:
+        refs = (
+            "You receive one rendered view of an empty exhibition booth. "
+            "This image is the exact authority for its colors, materials, "
+            "lighting and architectural design."
+        )
+    else:
+        refs = (
+            f"You receive {count} rendered views of the same empty exhibition "
+            "booth. The first image is the primary rendered view and the "
+            "exact authority for its colors, materials, lighting and "
+            "architectural design; the other images show the same booth from "
+            "different angles for structural consistency."
+        )
+    custom = sanitize_view_prompt(custom_prompt)
+    custom_sentence = f" Additional direction: {custom}." if custom else ""
+    return (
+        f"{refs} Re-project them into {VIEW_RENDER_CAMERA[view]}: {specs}. "
+        f"{_PRESERVATION_LOCK} Empty floor, blank brandless signage."
+        f"{custom_sentence} "
+        "Photorealistic, no text, no watermark, no extra objects."
+    )
+
+
+async def generate_view_render(
+    *,
+    reference_pngs: list[bytes],
+    view: str,
+    project_id: str,
+    booth_width_cm: int,
+    booth_length_cm: int,
+    booth_height_cm: int,
+    booth_type: str,
+    custom_prompt: str | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> MetaImageResult:
+    """Render SATU viewport via muse-image-1.0 lalu persist ke storage.
+
+    `reference_pngs[0]` WAJIB view master (jangkar similarity gate).
+    Satu-pass + similarity gate generik + persist `views/{view}/`.
+    Raise `MetaAIError` untuk semua kegagalan fatal (pemanggil wajib
+    fallback non-destruktif: TIDAK menimpa state view). `used_text_fallback`
+    dilaporkan apa adanya — pemanggil (route views) memperlakukannya
+    sebagai GAGAL karena konsistensi visual hilang.
+    """
+    if view not in VIEW_RENDER_CAMERA:
+        raise MetaAIError(f"view render tidak dikenal: {view!r}")
+    if not reference_pngs:
+        raise MetaAIError("render view butuh minimal satu gambar referensi")
+    config = resolve_meta_config()
+    if config is None:
+        raise MetaAIError("MODEL_API_KEY belum dikonfigurasi")
+    base_url, api_key, model, timeout = config
+
+    normalized: list[bytes] = []
+    for raw in reference_pngs:
+        try:
+            normalized.append(normalize_reference_png(raw))
+        except MetaAIError as exc:
+            exc.pass_no = 1
+            raise
+    master_png = normalized[0]
+    prompt = build_view_render_prompt(
+        view=view,
+        booth_width_cm=booth_width_cm,
+        booth_length_cm=booth_length_cm,
+        booth_height_cm=booth_height_cm,
+        booth_type=booth_type,
+        custom_prompt=custom_prompt,
+        ref_count=len(normalized),
+    )
+    images = [
+        (f"view_ref{i + 1}.png", png) for i, png in enumerate(normalized)
+    ]
+
+    started = time.perf_counter()
+    try:
+        async with _client(timeout, transport) as client:
+            call = dict(
+                client=client, base_url=base_url, api_key=api_key,
+                model=model, project_id=project_id,
+            )
+            image_bytes, kind, fb = await _run_single_pass(
+                **call, prompt=prompt, images=images, pass_no=1,
+            )
+
+            async def _rerun_view(request_timeout: float):
+                return await _run_single_pass(
+                    **call, prompt=prompt, images=images, pass_no=1,
+                    request_timeout=request_timeout,
+                )
+
+            image_bytes, kind, fb, score, drift_retry = await _gate_final_output(
+                reference_png=master_png, image_bytes=image_bytes,
+                kind=kind, used_fallback=fb, started=started,
+                timeout=timeout, project_id=project_id,
+                pass_label=f"view-{view}", rerun=_rerun_view,
+            )
+    except MetaAIError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - kontrak: selalu MetaAIError ke pemanggil
+        raise MetaAIError(f"error tak terduga: {exc.__class__.__name__}") from exc
+
+    image_url, key, width, height = await _persist_canvas(
+        project_id=project_id, image_bytes=image_bytes,
+        key_prefix=f"projects/{project_id}/views/{view}",
+    )
+
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+    logger.info(
+        "Meta AI view render ok (%s) | project=%s | model=%s | kind=%s | "
+        "refs=%d | %dms | %dx%s | histCorr=%.3f | drift_retry=%s | text_fallback=%s",
+        view, project_id, model, kind, len(normalized), elapsed_ms,
+        width or 0, height or 0, score, drift_retry, bool(fb),
+    )
+    return MetaImageResult(
+        image_url=image_url,
+        storage_key=key,
+        raw_payload_kind=kind,
+        width=width,
+        height=height,
+        render_time_ms=elapsed_ms,
+        used_text_fallback=bool(fb),
     )

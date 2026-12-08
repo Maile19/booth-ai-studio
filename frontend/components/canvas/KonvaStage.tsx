@@ -5,7 +5,7 @@
  * node-canvas saat build (lihat docs/04-CANVAS_SPEC.md §1). */
 
 import Konva from "konva";
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { Fragment, forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Image as KonvaImage, Layer, Line, Rect, Circle, Stage, Text, Transformer } from "react-konva";
 
 import {
@@ -25,6 +25,7 @@ import {
   type BoothDims,
   type PlacementLike,
 } from "@/lib/canvas";
+import type { ViewId } from "@/lib/viewport-projection";
 import { buildLayoutGuide, buildProtectionMask, composeLayers, type ExportMaps } from "@/lib/canvas-export";
 
 export type AssetInfo = {
@@ -54,6 +55,8 @@ type Props = {
   isGeneratedBase?: boolean;
   /** Kunci Skala: batasi resize ke aspek + pita 85%–115% ukuran sejati. */
   scaleLock?: boolean;
+  /** Viewport aktif; "top" merender footprint denah, bukan cutout berdiri. */
+  activeView?: ViewId;
   /** Kalibrasi sejati per placement (null = tak terkalibrasi, bebas). */
   calibrationForPlacement?: (
     p: PlacementLike,
@@ -122,6 +125,7 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
     referenceImageUrl,
     isGeneratedBase = false,
     scaleLock = true,
+    activeView = "front",
     calibrationForPlacement,
     onSelect,
     onChange,
@@ -134,7 +138,11 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
   const assetsLayerRef = useRef<Konva.Layer>(null);
   const overlayLayerRef = useRef<Konva.Layer>(null);
   const trRef = useRef<Konva.Transformer>(null);
-  const nodeRefs = useRef<Record<string, Konva.Image>>({});
+  const nodeRefs = useRef<Record<string, Konva.Image | Konva.Rect>>({});
+  // Skala-lock dikalibrasi ke cutout berdiri; footprint denah (top) bebas
+  // di-resize karena ukurannya dipetakan proporsional ke master.
+  const effectiveScaleLock = scaleLock && activeView !== "top";
+  const isTopPlan = activeView === "top";
 
   const palette = LIGHTING_BG[lightingPreset] ?? LIGHTING_BG.expo_bright;
   const box = useMemo(() => boothRect(booth), [booth]);
@@ -334,47 +342,67 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
         {ordered.map((p) => {
           const info = assets[p.asset_id];
           const img = info ? images[info.imageUrl] : undefined;
+          const registerNode = (node: Konva.Image | Konva.Rect | null) => {
+            if (node) nodeRefs.current[p.id] = node;
+            else delete nodeRefs.current[p.id];
+          };
+          const handleDragEnd = (e: Konva.KonvaEventObject<DragEvent>) => {
+            let x = e.target.x();
+            let y = e.target.y();
+            if (snapToGrid) {
+              x = box.x + Math.round((x - box.x) / (MINOR_GRID_CM * scale)) * MINOR_GRID_CM * scale;
+              y = box.y + Math.round((y - box.y) / (MINOR_GRID_CM * scale)) * MINOR_GRID_CM * scale;
+              e.target.position({ x, y });
+            }
+            onChange(p.id, {
+              pos_x_px: clamp(x, -2000, STAGE_W),
+              pos_y_px: clamp(y, -2000, STAGE_H),
+            });
+            onCommit();
+          };
+          const gestureProps = {
+            x: p.pos_x_px,
+            y: p.pos_y_px,
+            width: p.width_px,
+            height: p.height_px,
+            rotation: p.rotation_deg,
+            draggable: !p.is_locked,
+            onMouseDown: () => onSelect(p.id),
+            onTap: () => onSelect(p.id),
+            onTransformStart: () => {
+              if (!p.is_locked) onGestureStart();
+            },
+            onDragStart: () => {
+              if (!p.is_locked) onGestureStart();
+              onSelect(p.id);
+            },
+            onDragEnd: handleDragEnd,
+            onTransformEnd: () => applyTransform(p.id),
+          };
+          // Denah atas: footprint persegi + label/panah di overlay (bukan cutout).
+          if (isTopPlan) {
+            const isSelected = p.id === selectedId;
+            return (
+              <Rect
+                key={p.id}
+                ref={registerNode}
+                {...gestureProps}
+                fill={isSelected ? "rgba(56,189,248,0.35)" : "rgba(56,189,248,0.18)"}
+                stroke={isSelected ? "#38bdf8" : "rgba(125,211,252,0.7)"}
+                strokeWidth={isSelected ? 2 : 1}
+                cornerRadius={3}
+              />
+            );
+          }
           return (
             <KonvaImage
               key={p.id}
-              ref={(node) => {
-                if (node) nodeRefs.current[p.id] = node;
-                else delete nodeRefs.current[p.id];
-              }}
+              ref={registerNode}
               image={img}
-              x={p.pos_x_px}
-              y={p.pos_y_px}
-              width={p.width_px}
-              height={p.height_px}
-              rotation={p.rotation_deg}
+              {...gestureProps}
               scaleX={p.flip_x ? -1 : 1}
               offsetX={p.flip_x ? p.width_px : 0}
               opacity={1}
-              draggable={!p.is_locked}
-              onMouseDown={() => onSelect(p.id)}
-              onTap={() => onSelect(p.id)}
-              onTransformStart={() => {
-                if (!p.is_locked) onGestureStart();
-              }}
-              onDragStart={() => {
-                if (!p.is_locked) onGestureStart();
-                onSelect(p.id);
-              }}
-              onDragEnd={(e) => {
-                let x = e.target.x();
-                let y = e.target.y();
-                if (snapToGrid) {
-                  x = box.x + Math.round((x - box.x) / (MINOR_GRID_CM * scale)) * MINOR_GRID_CM * scale;
-                  y = box.y + Math.round((y - box.y) / (MINOR_GRID_CM * scale)) * MINOR_GRID_CM * scale;
-                  e.target.position({ x, y });
-                }
-                onChange(p.id, {
-                  pos_x_px: clamp(x, -2000, STAGE_W),
-                  pos_y_px: clamp(y, -2000, STAGE_H),
-                });
-                onCommit();
-              }}
-              onTransformEnd={() => applyTransform(p.id)}
             />
           );
         })}
@@ -382,9 +410,9 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
           ref={trRef}
           rotateEnabled
           flipEnabled={false}
-          keepRatio={scaleLock}
+          keepRatio={effectiveScaleLock}
           enabledAnchors={
-            scaleLock
+            effectiveScaleLock
               ? ["top-left", "top-right", "bottom-left", "bottom-right"]
               : undefined
           }
@@ -395,7 +423,7 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
           borderDash={[4, 3]}
           boundBoxFunc={(oldBox, newBox) => {
             if (newBox.width < 16 || newBox.height < 16) return oldBox;
-            if (!scaleLock) return newBox;
+            if (!effectiveScaleLock) return newBox;
             // Jepit ke pita 85%–115% ukuran sejati (rasio tak-pendimensian
             // sehingga imun terhadap skala absolut stage).
             const node = selectedId ? nodeRefs.current[selectedId] : undefined;
@@ -452,6 +480,32 @@ const KonvaStage = forwardRef<StageHandle, Props>(function KonvaStage(
               fontFamily="monospace"
             />
           ))}
+        {/* label + panah hadap-depan untuk footprint denah (top) */}
+        {isTopPlan &&
+          ordered.map((p) => {
+            const label = (assets[p.asset_id]?.name ?? "aset").slice(0, 16);
+            const arrowX = p.pos_x_px + p.width_px / 2;
+            const arrowY = p.pos_y_px + p.height_px;
+            return (
+              <Fragment key={`top-${p.id}`}>
+                <Text
+                  x={p.pos_x_px + 3}
+                  y={p.pos_y_px + 3}
+                  text={label}
+                  fontSize={10}
+                  fill="#e0f2fe"
+                  fontFamily="monospace"
+                />
+                <Line
+                  points={[arrowX - 5, arrowY - 2, arrowX + 5, arrowY - 2, arrowX, arrowY + 7]}
+                  closed
+                  fill="#7dd3fc"
+                  stroke="#7dd3fc"
+                  strokeWidth={1}
+                />
+              </Fragment>
+            );
+          })}
         {selected &&
           (() => {
             const cal = calibrationForPlacement ? calibrationForPlacement(selected) : null;

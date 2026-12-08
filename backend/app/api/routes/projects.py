@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, status, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.services import project_views
 from sqlalchemy.orm import selectinload
 
 from app.db.models import (
@@ -33,6 +35,8 @@ from app.schemas.project import (
     ProjectDetail,
     ProjectRead,
     ProjectUpdate,
+    ViewRenderPayload,
+    ViewRenderResult,
 )
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -204,6 +208,10 @@ async def apply_reference(
     if resolve_meta_config() is None:
         project.reference_id = reference.id
         project.base_canvas_url = None
+        # Tanpa generate tidak ada view ter-render: reset keempatnya ready.
+        project.canvas_json_state = project_views.write_views_blob(
+            project.canvas_json_state, project_views.reset_views_for_raw_reference()
+        )
         await db.commit()
         await db.refresh(project)
         logger.info("apply-reference tanpa Meta AI | project=%s | ref=%s", project_id, reference.id)
@@ -281,8 +289,23 @@ async def apply_reference(
         )
 
     # --- Kasus C/D: sukses (penuh/parsial) -> update referensi + kanvas.
+    # Sinkron master view deterministik: front/both -> front; empty -> angle;
+    # parsial (output = Tahap 1 sudut asli) -> angle. 3 view lain -> ready.
+    if result.partial_pass1_fallback:
+        master_view = "angle"
+    elif payload.mode == "empty":
+        master_view = "angle"
+    else:
+        master_view = "front"
     project.reference_id = reference.id
     project.base_canvas_url = result.image_url
+    project.canvas_json_state = project_views.write_views_blob(
+        project.canvas_json_state,
+        project_views.sync_master_view(
+            master_view=master_view,
+            base_image_url=result.image_url,
+        ),
+    )
     await db.commit()
     await db.refresh(project)
     logger.info(
@@ -315,6 +338,149 @@ async def apply_reference(
         warning=warning,
         ref_url_override=reference.image_url,
     )
+
+@router.post("/{project_id}/views/{view}/render", response_model=ViewRenderResult)
+async def render_project_view(
+    project_id: str,
+    view: str,
+    payload: ViewRenderPayload,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ViewRenderResult:
+    """Render/re-render SATU viewport via muse-image-1.0 (selalu HTTP 200).
+
+    Semua view yang sudah `rendered` (master TERLEBIH DULU) dikirim sebagai
+    `images[]` agar arsitektur/material/pencahayaan konsisten antar sudut.
+    Gagal/fallback provider = `ok: False` TANPA MENULIS state (gambar lama
+    utuh, status `ready` tidak naik). Sukses = URL baru + `?v=<ms>`
+    (cache-busting) + prompt tersimpan; re-render master ikut menyegarkan
+    `base_canvas_url` agar ekspor/PDF/AI-render tetap menyatu.
+    """
+    from app.services.meta_ai_image import (
+        MetaAIError,
+        generate_view_render,
+        load_reference_bytes,
+        resolve_meta_config,
+        sanitize_view_prompt,
+    )
+
+    if view not in project_views.VIEW_IDS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"View tidak dikenal: {view!r} (pilih front/angle/side/top)",
+        )
+    project = await db.get(Project, project_id)
+    if not project or project.user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project tidak ditemukan")
+
+    views = project_views.ensure_views_state(
+        project.canvas_json_state, base_canvas_url=project.base_canvas_url
+    )
+    rendered_ids = project_views.ordered_rendered_views(views)
+    if project_views.get_master_view(views) is None and rendered_ids:
+        # Perbaikan defensif: state rusak tanpa master — menangkan rendered pertama.
+        views[rendered_ids[0]]["is_master"] = True
+        rendered_ids = project_views.ordered_rendered_views(views)
+
+    if resolve_meta_config() is None:
+        logger.warning("render view tanpa Meta AI | project=%s | view=%s", project_id, view)
+        return ViewRenderResult(
+            ok=False, view=view,
+            error="Kunci Meta AI belum dikonfigurasi — view tidak di-render.",
+        )
+    if not rendered_ids:
+        return ViewRenderResult(
+            ok=False, view=view,
+            error="Belum ada view ter-render untuk dijadikan referensi visual.",
+        )
+
+    ref_pngs: list[bytes] = []
+    for vid in rendered_ids:
+        raw_url = project_views.strip_cache_buster(views[vid].get("base_image_url"))
+        data = await load_reference_bytes(raw_url)
+        if data:
+            ref_pngs.append(data)
+        else:
+            logger.warning(
+                "render view: referensi %s tak termuat, dilewati | project=%s", vid, project_id
+            )
+    if not ref_pngs:
+        return ViewRenderResult(
+            ok=False, view=view,
+            error="Semua gambar view referensi gagal dimuat — view tidak di-render.",
+        )
+
+    custom = sanitize_view_prompt(payload.prompt)
+    try:
+        result = await generate_view_render(
+            reference_pngs=ref_pngs,
+            view=view,
+            project_id=project.id,
+            booth_width_cm=project.booth_width_cm,
+            booth_length_cm=project.booth_length_cm,
+            booth_height_cm=project.booth_height_cm,
+            booth_type=project.booth_type,
+            custom_prompt=custom or None,
+        )
+    except MetaAIError as exc:
+        logger.warning(
+            "render view gagal | project=%s | view=%s | reason=%s",
+            project_id, view, exc.detail,
+        )
+        await db.rollback()
+        return ViewRenderResult(
+            ok=False, view=view,
+            error=f"Render {project_views.VIEW_LABELS_ID[view]} gagal — view lama tidak diubah. ({exc.detail})",
+        )
+    except Exception:  # noqa: BLE001 - kontrak: provider tidak boleh 5xx
+        logger.exception("render view error tak terduga | project=%s | view=%s", project_id, view)
+        await db.rollback()
+        return ViewRenderResult(
+            ok=False, view=view,
+            error=f"Render {project_views.VIEW_LABELS_ID[view]} gagal — view lama tidak diubah.",
+        )
+
+    # Text-fallback = gambar TIDAK dikondisikan referensi visual -> tolak
+    # agar tidak merusak konsistensi antar sudut.
+    if result.used_text_fallback:
+        logger.warning(
+            "render view text-fallback ditolak | project=%s | view=%s", project_id, view
+        )
+        await db.rollback()
+        return ViewRenderResult(
+            ok=False, view=view,
+            error=(
+                f"Render {project_views.VIEW_LABELS_ID[view]} gagal "
+                "(mode gambar referensi tidak didukung endpoint) — view lama tidak diubah."
+            ),
+        )
+
+    version_ms = int(time.time() * 1000)
+    entry = views[view]
+    entry.update(
+        {
+            "status": "rendered",
+            "base_image_url": f"{result.image_url}?v={version_ms}",
+            "prompt": custom,
+            "updated_at": project_views.utc_now_iso(),
+        }
+    )
+    project.canvas_json_state = project_views.write_views_blob(
+        project.canvas_json_state, views
+    )
+    if entry.get("is_master"):
+        project.base_canvas_url = result.image_url
+    await db.commit()
+    await db.refresh(project)
+    logger.info(
+        "render view ok | project=%s | view=%s | refs=%d | %dms | master=%s",
+        project_id, view, len(ref_pngs), result.render_time_ms,
+        bool(entry.get("is_master")),
+    )
+    return ViewRenderResult(
+        ok=True, view=view, views=views, base_canvas_url=project.base_canvas_url
+    )
+
 
 @router.get("/{project_id}/ar-preview")
 async def get_ar_preview(project_id: str, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):

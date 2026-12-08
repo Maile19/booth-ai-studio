@@ -1,4 +1,5 @@
 // Klien API bertipe. Semua panggilan lewat /api/* yang di-proxy ke FastAPI (port 8001).
+import type { ViewId, ViewsState } from "./viewport-projection";
 
 async function getHeaders() {
   const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
@@ -490,6 +491,41 @@ export async function exportProjectPdf(
   const match = disposition.match(/filename="?([^";]+)"?/i);
   const fileName = match?.[1] ?? `booth-layout-${projectId}.pdf`;
   return { blob: await res.blob(), fileName };
+}
+
+/** Hasil POST /projects/{id}/views/{view}/render (selalu HTTP 200). */
+export type ViewRenderResult = {
+  ok: boolean;
+  view: string;
+  error: string | null;
+  views: ViewsState | null;
+  base_canvas_url: string | null;
+};
+
+/** Render/re-render satu viewport (tanpa timeout klien; backend ~75–150 dtk). */
+export async function renderProjectView(
+  projectId: string,
+  view: ViewId,
+  prompt?: string,
+): Promise<ViewRenderResult> {
+  return apiPostJson<ViewRenderResult>(
+    `/projects/${projectId}/views/${view}/render`,
+    { prompt: prompt ?? null },
+  );
+}
+
+/** Blob canvas-state mentah (placements + views + spatial_positions). */
+export type CanvasStateRead = {
+  canvas_json_state: string | null;
+  lighting_preset: string;
+  light_intensity: number;
+  light_warmth: number;
+  light_ambience: number;
+  updated_at: string;
+};
+
+export async function getCanvasState(projectId: string): Promise<CanvasStateRead> {
+  return apiGet<CanvasStateRead>(`/projects/${projectId}/canvas-state`);
 }
 
 /** Bila 401 terjadi pada helper biasa, arahkan ke halaman login. */
