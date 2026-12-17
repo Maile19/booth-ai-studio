@@ -21,6 +21,8 @@ import {
 } from "@/lib/api";
 import { LIGHTING_PRESETS } from "@/lib/canvas";
 import MetallicButton from "@/components/ui/button-metallic";
+import { GlowButton } from "@/components/ui/glow-button";
+import { useLoadingWhile } from "@/lib/loading";
 import {
   HARVEST_KEYWORD_CATEGORIES,
   countKeywords,
@@ -1241,15 +1243,17 @@ function HarvestControlDeck({
           </div>
         </div>
 
-        <MetallicButton
+        <GlowButton
           type="button"
+          colors={["#0ea5e9", "#22d3ee"]}
           onClick={() => void handleAllStyles()}
           disabled={busy("all-styles")}
           className="mt-4 w-full"
+          style={{ fontSize: 14 }}
         >
           {busy("all-styles") ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white" /> : <Icon name="sparkles" />}
           Panen Semua Style (1-Klik)
-        </MetallicButton>
+        </GlowButton>
       </div>
 
       {/* 2. Keyword harvester */}
@@ -1414,15 +1418,17 @@ function HarvestControlDeck({
 
         {keywordsError && <p className="mt-2 text-[11px] text-rose-300">{keywordsError}</p>}
 
-        <MetallicButton
+        <GlowButton
           type="button"
+          colors={["#0ea5e9", "#22d3ee"]}
           onClick={() => void handleKeywords()}
           disabled={busy("keywords")}
           className="mt-3 w-full"
+          style={{ fontSize: 14 }}
         >
           {busy("keywords") ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-fuchsia-300/30 border-t-fuchsia-100" /> : <Icon name="sparkles" />}
           Panen Kata Kunci
-        </MetallicButton>
+        </GlowButton>
       </div>
 
       {/* 3. Batch URL ingest */}
@@ -1464,15 +1470,17 @@ function HarvestControlDeck({
 
         {urlsError && <p className="mt-2 text-[11px] text-rose-300">{urlsError}</p>}
 
-        <MetallicButton
+        <GlowButton
           type="button"
+          colors={["#0ea5e9", "#22d3ee"]}
           onClick={() => void handleUrls()}
           disabled={busy("urls")}
           className="mt-3 w-full"
+          style={{ fontSize: 14 }}
         >
           {busy("urls") ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-cyan-300/30 border-t-cyan-100" /> : <Icon name="link" />}
           Ingest URL
-        </MetallicButton>
+        </GlowButton>
       </div>
 
       {/* 4. Direct multi-file upload */}
@@ -1613,15 +1621,17 @@ function HarvestControlDeck({
           </p>
         )}
 
-        <MetallicButton
+        <GlowButton
           type="button"
+          colors={["#0ea5e9", "#22d3ee"]}
           onClick={() => void handleUpload()}
           disabled={busy("upload") || files.length === 0}
           className="mt-3 w-full"
+          style={{ fontSize: 14 }}
         >
           {busy("upload") ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-fuchsia-300/30 border-t-fuchsia-100" /> : <Icon name="upload" />}
           Upload Gambar
-        </MetallicButton>
+        </GlowButton>
       </div>
     </div>
   );
@@ -2363,14 +2373,16 @@ function EditReferenceModal({
           >
             Batal
           </MetallicButton>
-          <MetallicButton
+          <GlowButton
             type="submit"
+            colors={["#0ea5e9", "#22d3ee"]}
             form="reference-edit-form"
             disabled={saving}
+            style={{ fontSize: 14 }}
           >
             {saving ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-white" /> : <Icon name="check" className="h-3.5 w-3.5" />}
             Simpan Perubahan
-          </MetallicButton>
+          </GlowButton>
         </>
       }
     >
@@ -2664,6 +2676,7 @@ function ReferenceHarvesterPanelView() {
   } = consoleState;
 
   const [busyMode, setBusyMode] = useState<HarvestMode | null>(null);
+  useLoadingWhile(busyMode !== null, busyMode === "upload" ? "Mengunggah…" : "Memanen…");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<"approve" | "reject" | "reclassify" | null>(null);
   const [editing, setEditing] = useState<AdminReference | null>(null);

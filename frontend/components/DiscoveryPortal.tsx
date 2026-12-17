@@ -144,7 +144,7 @@ export function DiscoveryPortal({ projects }: DiscoveryPortalProps) {
 
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-3">
         <div className="flex flex-col gap-2 sm:flex-row">
-          <BorderBeam size="md" colorVariant="colorful" borderRadius={16} className="min-w-0 flex-1">
+          <BorderBeam size="md" colorVariant="ice" borderRadius={16} className="min-w-0 flex-1">
             <div className="relative flex-1">
               <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-sm text-slate-500">
                 ⌕

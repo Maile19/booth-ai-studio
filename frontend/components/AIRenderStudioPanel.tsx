@@ -10,6 +10,7 @@ import {
 } from "@/lib/api";
 import { dataUrlToBlob, downloadUrl, type ExportMaps } from "@/lib/canvas-export";
 import MetallicButton from "@/components/ui/button-metallic";
+import { GlowButton } from "@/components/ui/glow-button";
 import { useLoadingWhile } from "@/lib/loading";
 
 export type RenderJob = {
@@ -430,14 +431,16 @@ export function AIRenderStudioPanel({
         </div>
 
         {/* Generate Render Button */}
-        <MetallicButton
+        <GlowButton
           type="button"
+          colors={["#0ea5e9", "#22d3ee"]}
           onClick={handleGenerate}
           disabled={generating}
           className="w-full"
+          style={{ fontSize: 14 }}
         >
           {generating ? "🚀 Memproses Render PNG..." : "🖼️ Generate Final PNG"}
-        </MetallicButton>
+        </GlowButton>
 
         {generating && (
           <div className="flex flex-col items-center gap-2 p-3 rounded-xl border border-sky-500/30 bg-sky-950/30">

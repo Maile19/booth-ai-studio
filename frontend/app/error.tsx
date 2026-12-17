@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
-import MetallicButton from "@/components/ui/button-metallic";
+import { GlowButton } from "@/components/ui/glow-button";
 
 export default function ErrorPage({
   error,
@@ -50,9 +50,9 @@ export default function ErrorPage({
           </p>
         )}
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-          <MetallicButton type="button" onClick={() => reset()}>
+          <GlowButton type="button" onClick={() => reset()} colors={["#0ea5e9", "#22d3ee"]} style={{ fontSize: 14 }}>
             <span>Coba Lagi</span>
-          </MetallicButton>
+          </GlowButton>
           <Link
             href="/"
             className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-[12px] font-semibold text-slate-300 transition hover:border-white/25 hover:text-white"

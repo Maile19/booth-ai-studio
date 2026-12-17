@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { apiPostJson, ApiError, BOOTH_PRESETS, BOOTH_TYPES, type BoothType, type Project } from "@/lib/api";
 import MetallicButton from "@/components/ui/button-metallic";
+import { GlowButton } from "@/components/ui/glow-button";
 
 type PresetKey = "3x3" | "3x6" | "6x6" | "custom";
 
@@ -180,9 +181,9 @@ export default function BoothSetupForm() {
         </div>
       )}
 
-      <MetallicButton type="submit" disabled={saving} className="w-fit">
+      <GlowButton type="submit" disabled={saving} className="w-fit" colors={["#0ea5e9", "#22d3ee"]} style={{ fontSize: 14 }}>
         {saving ? "Menyimpan…" : "Buat project"}
-      </MetallicButton>
+      </GlowButton>
     </form>
   );
 }

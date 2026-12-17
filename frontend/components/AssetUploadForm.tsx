@@ -11,6 +11,8 @@ import {
   type AssetUploadResult,
 } from "@/lib/api";
 import MetallicButton from "@/components/ui/button-metallic";
+import { GlowButton } from "@/components/ui/glow-button";
+import { useLoadingWhile } from "@/lib/loading";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED = ["image/jpeg", "image/png", "image/webp"];
@@ -85,6 +87,7 @@ export default function AssetUploadForm({ onUploaded }: Props) {
   }, [loadCategories]);
 
   const [isRemovingBg, setIsRemovingBg] = useState(false);
+  useLoadingWhile(isRemovingBg, "Menghapus background…");
   const [bgProgress, setBgProgress] = useState(0);
   const [bgStage, setBgStage] = useState<"download" | "process">("download");
   const [bgError, setBgError] = useState<string | null>(null);
@@ -609,9 +612,9 @@ export default function AssetUploadForm({ onUploaded }: Props) {
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <MetallicButton type="submit" disabled={!canSubmit}>
+        <GlowButton type="submit" disabled={!canSubmit} colors={["#0ea5e9", "#22d3ee"]} style={{ fontSize: 14 }}>
           {busy ? "Mengunggah…" : isRemovingBg ? "Menghapus background…" : "Upload aset"}
-        </MetallicButton>
+        </GlowButton>
         {!canSubmit && !busy && (
           <span className="text-[11px] text-slate-400">
             {categoriesLoading

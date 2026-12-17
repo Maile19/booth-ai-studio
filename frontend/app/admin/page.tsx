@@ -7,6 +7,7 @@ import { apiGet, apiPostJson } from "@/lib/api";
 import { ReferenceHarvesterPanel } from "@/components/admin/ReferenceHarvesterPanel";
 import { LogoutButton } from "@/components/LogoutButton";
 import MetallicButton from "@/components/ui/button-metallic";
+import { GlowButton } from "@/components/ui/glow-button";
 
 const ADMIN_TABS = [
   { id: "references", label: "Referensi" },
@@ -302,13 +303,15 @@ function LorasTab() {
                 className="w-full min-w-0 rounded-xl border border-white/10 bg-[#0B0E18] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 outline-none transition focus:border-fuchsia-300/60"
               />
             </label>
-            <MetallicButton
+            <GlowButton
               type="button"
+              colors={["#0ea5e9", "#22d3ee"]}
               onClick={handleTrain}
               className="w-full md:w-auto"
+              style={{ fontSize: 14 }}
             >
               <span>Start Training</span>
-            </MetallicButton>
+            </GlowButton>
           </div>
         </div>
       </section>

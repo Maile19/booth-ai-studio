@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 
 import type { ReferenceItem } from "@/components/ReferenceSelectorModal";
 import MetallicButton from "@/components/ui/button-metallic";
+import { GlowButton } from "@/components/ui/glow-button";
+import { useLoadingWhile } from "@/lib/loading";
 import {
   apiPostJson,
   applyReference,
@@ -58,6 +60,7 @@ export function PreprocessModal({ reference, projects, onClose }: PreprocessModa
   );
   const [mode, setMode] = useState<PreprocessMode>("both");
   const [phase, setPhase] = useState<"idle" | "working" | "error">("idle");
+  useLoadingWhile(phase === "working", "Memproses referensi…");
   const [statusLine, setStatusLine] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -315,18 +318,20 @@ export function PreprocessModal({ reference, projects, onClose }: PreprocessModa
           </p>
         )}
 
-        <MetallicButton
+        <GlowButton
           type="button"
+          colors={["#0ea5e9", "#22d3ee"]}
           onClick={() => void handleProcess()}
           disabled={phase === "working" || (tab === "existing" && !selectedProjectId)}
           className="mt-4 w-full"
+          style={{ fontSize: 14 }}
         >
           {phase === "working"
             ? "Memproses…"
             : phase === "error"
               ? "Coba Lagi"
               : "Proses & Buka Studio"}
-        </MetallicButton>
+        </GlowButton>
       </div>
     </div>
   );

@@ -30,6 +30,9 @@ _EXTERNAL_SERVICE_ENV_KEYS = (
     "MODEL_API_KEY",
     "META_AI_BASE_URL",
     "META_AI_IMAGE_MODEL",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "PUBLIC_BASE_URL",
 )
 
 
@@ -150,6 +153,14 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me-to-32-random-bytes-hex"
     access_token_ttl_seconds: int = 30 * 24 * 3600
 
+    # OAuth login (Google). Kosong = tombol login Google disembunyikan frontend.
+    # Secret hanya lewat env/backend/.env.
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    # Basis URL publik untuk redirect_uri OAuth (wajib cocok dengan registrasi
+    # aplikasi OAuth di Google).
+    public_base_url: str = "https://imaging.apologets.com"
+
     @field_validator("ai_render_force_mock", mode="before")
     @classmethod
     def _normalize_force_mock(cls, value: Any) -> bool:
@@ -176,6 +187,31 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator(
+        "google_client_id",
+        "google_client_secret",
+        mode="before",
+    )
+    @classmethod
+    def _normalize_oauth_secret(cls, value: Any) -> str | None:
+        """String kosong pada kredensil OAuth berarti provider tidak aktif."""
+        if value is None:
+            return None
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("public_base_url")
+    @classmethod
+    def _validate_public_base_url(cls, value: str) -> str:
+        """Basis URL publik wajib http(s); dinormalisasi tanpa trailing slash."""
+        parsed = urlparse(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError(
+                f"PUBLIC_BASE_URL tidak valid: {value!r} (wajib http(s)://host)"
+            )
+        return value.strip().rstrip("/")
 
     @field_validator("meta_ai_base_url", "meta_ai_image_model", mode="before")
     @classmethod

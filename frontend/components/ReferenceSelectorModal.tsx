@@ -14,6 +14,7 @@ import {
 import { apiDelete, apiGet, applyReference, type ProjectDetail } from "@/lib/api";
 import { LIGHTING_PRESETS } from "@/lib/canvas";
 import MetallicButton from "@/components/ui/button-metallic";
+import { useLoadingWhile } from "@/lib/loading";
 
 export type ReferenceItem = {
   id: string;
@@ -110,6 +111,7 @@ export function ReferenceSelectorModal({
 
   const [loading, setLoading] = useState(false);
   const [applyingId, setApplyingId] = useState<string | null>(null);
+  useLoadingWhile(applyingId !== null, "Menerapkan referensi…");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const deleteBusy = useRef<string | null>(null);
